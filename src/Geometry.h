@@ -18,3 +18,11 @@ inline Vec3 normalize(Vec3 v) {
     float len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     return len > 0.0f ? v * (1.0f / len) : v;
 }
+
+// Ein Dreieck der Szene in Weltkoordinaten.
+// Eckpunkte gegen den Uhrzeigersinn (von aussen gesehen), damit GL_CULL_FACE passt.
+// Die Normale wird bei Bedarf aus den Eckpunkten berechnet.
+struct Triangle {
+    Vec3 a, b, c;
+    Vec3 color; // r, g, b jeweils 0 bis 1
+};

@@ -6,7 +6,8 @@
 //   Leertaste / Strg        -> hoch / runter
 //   Shift                   -> schneller
 //   Pfeiltasten             -> umsehen ohne Maus
-//   Esc                     -> Maus freigeben (nochmal Esc: beenden)
+//   Mausrad                 -> zoomen (Sichtfeld enger / weiter)
+//   Esc                   -> Maus freigeben (nochmal Esc: beenden)
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -19,6 +20,9 @@
 #include <cstdio>
 
 #include "Geometry.h"
+#include "Scene.h"
+
+#include <vector>
 
 // ---------------------------------------------------------------------------
 // Globaler Zustand
@@ -33,6 +37,11 @@ static bool  g_keys[256]     = {};
 static bool  g_mouseCaptured = false;
 
 static constexpr float PI = 3.14159265358979f;
+
+// Zoom: Sichtfeld (vertikal, in Grad). Kleiner = naeher heran.
+static float g_fov = 70.0f;
+static constexpr float FOV_MIN = 15.0f;
+static constexpr float FOV_MAX = 90.0f;
 
 // Kamera: Position + Blickwinkel. yaw = 0 schaut entlang -Z.
 struct Camera {
@@ -109,6 +118,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN:
         setMouseCaptured(true);
         return 0;
+    case WM_MOUSEWHEEL: {
+        // ein Raster am Mausrad (120) = 5 Grad Sichtfeld; nach vorne drehen = hineinzoomen
+        float steps = GET_WHEEL_DELTA_WPARAM(wp) / static_cast<float>(WHEEL_DELTA);
+        g_fov -= steps * 5.0f;
+        if (g_fov < FOV_MIN) g_fov = FOV_MIN;
+        if (g_fov > FOV_MAX) g_fov = FOV_MAX;
+        return 0;
+    }
     case WM_KILLFOCUS:
         setMouseCaptured(false);
         for (bool& k : g_keys) k = false;
@@ -200,6 +217,19 @@ static void triangle(Vec3 a, Vec3 b, Vec3 c) {
     glVertex3f(c.x, c.y, c.z);
 }
 
+// Szene als Dreiecksliste (Grundlage fuer k-d Tree und Ray Casting).
+static std::vector<Triangle> g_triangles;
+
+// Zeichnet alle Dreiecke der Liste mit ihrer eigenen Farbe.
+static void drawTriangles(const std::vector<Triangle>& triangles) {
+    glBegin(GL_TRIANGLES);
+    for (const Triangle& t : triangles) {
+        glColor3f(t.color.x, t.color.y, t.color.z);
+        triangle(t.a, t.b, t.c);
+    }
+    glEnd();
+}
+
 static void drawPyramid(float x, float z, float halfSize, float height) {
     Vec3 p0 = {x - halfSize, 0, z + halfSize};
     Vec3 p1 = {x + halfSize, 0, z + halfSize};
@@ -276,6 +306,40 @@ static void drawScene(float time) {
     glColor3f(0.9f, 0.25f, 0.2f);
     drawBox(0.0f, -0.75f, 0.0f, 1.5f, 1.5f, 1.5f);
     glPopMatrix();
+}
+
+// Baut dieselbe Szene wie drawScene als Dreiecksliste auf (Grundlage fuer k-d Tree und Ray Casting).
+// Der Wuerfel in der Mitte steht hier fest (keine Rotation), weil der k-d Tree nur fuer
+// unbewegte Geometrie gilt.
+static void buildSceneTriangles(std::vector<Triangle>& triangles) {
+    triangles.clear();
+
+    addGround(triangles);
+
+    // "Stadt" aus Quadern rund um die Mitte (gleiche Werte wie in drawScene).
+    for (int i = -5; i <= 5; ++i) {
+        for (int j = -5; j <= 5; ++j) {
+            if (std::abs(i) < 2 && std::abs(j) < 2) continue; // Platz in der Mitte frei lassen
+            if (hash01(i, j, 1) < 0.3f) continue;             // ein paar Luecken
+            float h = 2.0f + hash01(i, j, 2) * 14.0f;
+            float w = 3.0f + hash01(i, j, 3) * 3.0f;
+            Vec3  color = {0.45f + hash01(i, j, 4) * 0.4f,
+                           0.45f + hash01(i, j, 5) * 0.4f,
+                           0.50f + hash01(i, j, 6) * 0.4f};
+            addBox(triangles, i * 10.0f, 0.0f, j * 10.0f, w, h, w, color);
+        }
+    }
+
+    // Pyramiden am Platz
+    const Vec3 sand = {0.85f, 0.70f, 0.35f};
+    addPyramid(triangles, -8.0f, -8.0f, 2.0f, 4.0f, sand);
+    addPyramid(triangles, 8.0f, -8.0f, 2.0f, 4.0f, sand);
+    addPyramid(triangles, -8.0f, 8.0f, 2.0f, 4.0f, sand);
+    addPyramid(triangles, 8.0f, 8.0f, 2.0f, 4.0f, sand);
+
+    // Sockel + Wuerfel in der Mitte (Wuerfel schwebt fest auf 1.75 bis 3.25 Hoehe)
+    addBox(triangles, 0.0f, 0.0f, 0.0f, 3.0f, 0.5f, 3.0f, {0.6f, 0.6f, 0.65f});
+    addBox(triangles, 0.0f, 1.75f, 0.0f, 1.5f, 1.5f, 1.5f, {0.9f, 0.25f, 0.2f});
 }
 
 static void setupGL() {
@@ -358,7 +422,7 @@ static void render(float time) {
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    gluPerspective(70.0, static_cast<double>(g_width) / g_height, 0.1, 500.0);
+    gluPerspective(g_fov, static_cast<double>(g_width) / g_height, 0.1, 500.0);
 
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -370,7 +434,8 @@ static void render(float time) {
     const float sunDir[] = {0.4f, 1.0f, 0.3f, 0.0f}; // w = 0 -> gerichtetes Licht
     glLightfv(GL_LIGHT0, GL_POSITION, sunDir);
 
-    drawScene(time);
+    // Die Szene kommt jetzt aus der Dreiecksliste (buildSceneTriangles) statt aus drawScene.
+    drawTriangles(g_triangles);
     drawCrosshair();
 
     SwapBuffers(g_hdc);
@@ -425,6 +490,7 @@ int main() {
                 "  Strg         runter\n"
                 "  Shift        schneller\n"
                 "  Pfeiltasten  umsehen\n"
+                "  Mausrad      zoomen\n"
                 "  Esc          Maus freigeben / beenden\n");
 
     if (!createWindowAndGL()) {
@@ -436,6 +502,9 @@ int main() {
                 reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
 
     setupGL();
+
+    buildSceneTriangles(g_triangles);
+    std::printf("Dreiecke in der Liste: %zu\n", g_triangles.size());
 
     using Clock     = std::chrono::steady_clock;
     auto start      = Clock::now();
