@@ -6,6 +6,7 @@
 //   Leertaste / Strg        -> hoch / runter
 //   Shift                   -> schneller
 //   Pfeiltasten             -> umsehen ohne Maus
+//   Leiste oben (Buttons)   -> k-d Tree Parameter aendern (nur bei freier Maus klickbar)
 //   Mausrad                 -> zoomen (Sichtfeld enger / weiter)
 //   Esc                   -> Maus freigeben (nochmal Esc: beenden)
 
@@ -21,6 +22,10 @@
 
 #include "Geometry.h"
 #include "Scene.h"
+#include "KdTree.h"
+#include "Ui.h"
+
+#include <windowsx.h> // GET_X_LPARAM / GET_Y_LPARAM
 
 #include <vector>
 
@@ -42,6 +47,51 @@ static constexpr float PI = 3.14159265358979f;
 static float g_fov = 70.0f;
 static constexpr float FOV_MIN = 15.0f;
 static constexpr float FOV_MAX = 90.0f;
+
+// ---------------------------------------------------------------------------
+// k-d Tree Parameter + Leiste oben mit Buttons
+// ---------------------------------------------------------------------------
+static KdParams g_kdParams;            // Startwerte aus KdParams, aenderbar ueber die Buttons
+static bool     g_rebuildTree = false; // per Button gesetzt -> Baum in der Hauptschleife neu bauen
+
+// Erlaubte Bereiche fuer die Parameter.
+static constexpr int MIN_TRIANGLES_LO = 1;
+static constexpr int MIN_TRIANGLES_HI = 1000;
+static constexpr int MAX_DEPTH_LO     = 0;
+static constexpr int MAX_DEPTH_HI     = 40;
+
+static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// Buttons der Leiste
+enum ButtonId { BTN_MIN_TRIS_DEC, BTN_MIN_TRIS_INC, BTN_DEPTH_DEC, BTN_DEPTH_INC, BTN_COUNT };
+
+static constexpr float BAR_HEIGHT = 36.0f; // Hoehe der Leiste in Pixeln
+static UiRect g_buttons[BTN_COUNT];        // Positionen der Buttons (layoutToolbar)
+static float  g_minTrisValueX = 0.0f;      // wo die Zahlen und Kennzahlen stehen
+static float  g_depthValueX   = 0.0f;
+static float  g_statsX        = 0.0f;
+static float  g_mouseX = -1.0f, g_mouseY = -1.0f; // Mausposition (fuer Hover-Effekt)
+
+// Fuehrt die Aktion eines Buttons aus.
+static void onButton(int id) {
+    switch (id) {
+    case BTN_MIN_TRIS_DEC: g_kdParams.minTriangles = clampInt(g_kdParams.minTriangles - 1, MIN_TRIANGLES_LO, MIN_TRIANGLES_HI); break;
+    case BTN_MIN_TRIS_INC: g_kdParams.minTriangles = clampInt(g_kdParams.minTriangles + 1, MIN_TRIANGLES_LO, MIN_TRIANGLES_HI); break;
+    case BTN_DEPTH_DEC:    g_kdParams.maxDepth     = clampInt(g_kdParams.maxDepth - 1, MAX_DEPTH_LO, MAX_DEPTH_HI); break;
+    case BTN_DEPTH_INC:    g_kdParams.maxDepth     = clampInt(g_kdParams.maxDepth + 1, MAX_DEPTH_LO, MAX_DEPTH_HI); break;
+    }
+    g_rebuildTree = true;
+}
+
+// Klick in die Leiste: Button suchen und ausfuehren.
+static void onToolbarClick(float x, float y) {
+    for (int i = 0; i < BTN_COUNT; ++i) {
+        if (g_buttons[i].contains(x, y)) {
+            onButton(i);
+            return;
+        }
+    }
+}
 
 // Kamera: Position + Blickwinkel. yaw = 0 schaut entlang -Z.
 struct Camera {
@@ -116,7 +166,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp < 256) g_keys[wp] = false;
         return 0;
     case WM_LBUTTONDOWN:
+        // Klick in die Leiste oben bedient die Buttons und faengt die Maus nicht ein
+        if (!g_mouseCaptured && GET_Y_LPARAM(lp) < BAR_HEIGHT) {
+            onToolbarClick(static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp)));
+            return 0;
+        }
         setMouseCaptured(true);
+        return 0;
+    case WM_MOUSEMOVE:
+        g_mouseX = static_cast<float>(GET_X_LPARAM(lp));
+        g_mouseY = static_cast<float>(GET_Y_LPARAM(lp));
         return 0;
     case WM_MOUSEWHEEL: {
         // ein Raster am Mausrad (120) = 5 Grad Sichtfeld; nach vorne drehen = hineinzoomen
@@ -181,34 +240,6 @@ static bool createWindowAndGL() {
 // Zeichnen
 // ---------------------------------------------------------------------------
 
-// Quader, der mit der Unterseite auf Hoehe y steht.
-static void drawBox(float x, float y, float z, float sx, float sy, float sz) {
-    glPushMatrix();
-    glTranslatef(x, y + sy * 0.5f, z);
-    glScalef(sx * 0.5f, sy * 0.5f, sz * 0.5f);
-    glBegin(GL_QUADS);
-    // +Z
-    glNormal3f(0, 0, 1);
-    glVertex3f(-1, -1, 1); glVertex3f(1, -1, 1); glVertex3f(1, 1, 1); glVertex3f(-1, 1, 1);
-    // -Z
-    glNormal3f(0, 0, -1);
-    glVertex3f(1, -1, -1); glVertex3f(-1, -1, -1); glVertex3f(-1, 1, -1); glVertex3f(1, 1, -1);
-    // +X
-    glNormal3f(1, 0, 0);
-    glVertex3f(1, -1, 1); glVertex3f(1, -1, -1); glVertex3f(1, 1, -1); glVertex3f(1, 1, 1);
-    // -X
-    glNormal3f(-1, 0, 0);
-    glVertex3f(-1, -1, -1); glVertex3f(-1, -1, 1); glVertex3f(-1, 1, 1); glVertex3f(-1, 1, -1);
-    // +Y
-    glNormal3f(0, 1, 0);
-    glVertex3f(-1, 1, 1); glVertex3f(1, 1, 1); glVertex3f(1, 1, -1); glVertex3f(-1, 1, -1);
-    // -Y
-    glNormal3f(0, -1, 0);
-    glVertex3f(-1, -1, -1); glVertex3f(1, -1, -1); glVertex3f(1, -1, 1); glVertex3f(-1, -1, 1);
-    glEnd();
-    glPopMatrix();
-}
-
 static void triangle(Vec3 a, Vec3 b, Vec3 c) {
     Vec3 n = normalize(cross(b - a, c - a));
     glNormal3f(n.x, n.y, n.z);
@@ -220,45 +251,95 @@ static void triangle(Vec3 a, Vec3 b, Vec3 c) {
 // Szene als Dreiecksliste (Grundlage fuer k-d Tree und Ray Casting).
 static std::vector<Triangle> g_triangles;
 
+// k-d Tree ueber g_triangles (Wurzel) und seine Kennzahlen.
+static std::unique_ptr<KdNode> g_kdRoot;
+static KdStats g_kdStats;
+static float   g_kdBuildMs = 0.0f;
+
+// Baut den k-d Tree mit den aktuellen Parametern (neu) und gibt die Kennzahlen in der Konsole aus.
+static void rebuildKdTree() {
+    auto start  = std::chrono::steady_clock::now();
+    g_kdRoot    = buildKdTree(g_triangles, g_kdParams);
+    g_kdBuildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+    g_kdStats   = computeStats(*g_kdRoot);
+    std::printf("k-d Tree (min. Dreiecke %d, max. Tiefe %d): %.2f ms, %d Knoten, %d Blaetter (%d leer), Tiefe %d,\n"
+                "          %d Dreiecke in Blaettern (%.2f pro Dreieck), max. %d in einem Blatt\n",
+                g_kdParams.minTriangles, g_kdParams.maxDepth, g_kdBuildMs, g_kdStats.nodes, g_kdStats.leaves,
+                g_kdStats.emptyLeaves, g_kdStats.maxDepth, g_kdStats.triangleRefs,
+                static_cast<double>(g_kdStats.triangleRefs) / g_triangles.size(), g_kdStats.maxInLeaf);
+    std::fflush(stdout);
+}
+
+// Ordnet die Elemente der Leiste von links nach rechts an (einmal nach uiInit).
+//   min. Dreiecke [-] 5 [+]  |  max. Tiefe [-] 20 [+]  |  Kennzahlen
+static void layoutToolbar() {
+    const float pad      = 10.0f;                 // Abstand zwischen Elementen
+    const float group    = 28.0f;                 // Abstand zwischen den Gruppen
+    const float btnW     = 28.0f, btnH = 24.0f;
+    const float btnY     = (BAR_HEIGHT - btnH) * 0.5f;
+    const float valueW   = uiTextWidth("0000");   // Platz fuer die Zahl (bis 4 Stellen)
+
+    float x = pad;
+    x += uiTextWidth("min. Dreiecke") + pad;
+    g_buttons[BTN_MIN_TRIS_DEC] = {x, btnY, btnW, btnH};  x += btnW + pad;
+    g_minTrisValueX = x;                                  x += valueW + pad;
+    g_buttons[BTN_MIN_TRIS_INC] = {x, btnY, btnW, btnH};  x += btnW + group;
+
+    x += uiTextWidth("max. Tiefe") + pad;
+    g_buttons[BTN_DEPTH_DEC] = {x, btnY, btnW, btnH};     x += btnW + pad;
+    g_depthValueX = x;                                    x += valueW + pad;
+    g_buttons[BTN_DEPTH_INC] = {x, btnY, btnW, btnH};     x += btnW + group;
+
+    g_statsX = x;
+}
+
+// Zeichnet die Leiste oben mit Buttons, aktuellen Werten und Kennzahlen.
+static void drawToolbar() {
+    const Vec3  barColor  = {0.97f, 0.97f, 0.97f};
+    const Vec3  lineColor = {0.70f, 0.70f, 0.72f};
+    const Vec3  textColor = {0.10f, 0.10f, 0.10f};
+    const float textY     = (BAR_HEIGHT - uiTextHeight()) * 0.5f;
+    const float pad       = 10.0f;
+    const float valueW    = uiTextWidth("0000");
+
+    uiBegin(g_width, g_height);
+
+    uiFillRect({0.0f, 0.0f, static_cast<float>(g_width), BAR_HEIGHT}, barColor);
+    uiFillRect({0.0f, BAR_HEIGHT - 1.0f, static_cast<float>(g_width), 1.0f}, lineColor); // Linie unten
+
+    // Beschriftungen
+    uiText(pad, textY, "min. Dreiecke", textColor);
+    uiText(g_buttons[BTN_DEPTH_DEC].x - pad - uiTextWidth("max. Tiefe"), textY, "max. Tiefe", textColor);
+
+    // aktuelle Werte, mittig zwischen [-] und [+]
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "%d", g_kdParams.minTriangles);
+    uiText(g_minTrisValueX + (valueW - uiTextWidth(buf)) * 0.5f, textY, buf, textColor);
+    std::snprintf(buf, sizeof(buf), "%d", g_kdParams.maxDepth);
+    uiText(g_depthValueX + (valueW - uiTextWidth(buf)) * 0.5f, textY, buf, textColor);
+
+    // Buttons (bei freier Maus heben sie sich ab, wenn der Zeiger darueber ist)
+    static const char* labels[BTN_COUNT] = {"-", "+", "-", "+"};
+    for (int i = 0; i < BTN_COUNT; ++i) {
+        bool hover = !g_mouseCaptured && g_buttons[i].contains(g_mouseX, g_mouseY);
+        uiButton(g_buttons[i], labels[i], hover);
+    }
+
+    // Kennzahlen des aktuellen Baums
+    std::snprintf(buf, sizeof(buf), "%d Knoten  |  %d Blaetter  |  Tiefe %d  |  max. %d pro Blatt  |  %.1f ms",
+                  g_kdStats.nodes, g_kdStats.leaves, g_kdStats.maxDepth, g_kdStats.maxInLeaf, g_kdBuildMs);
+    uiText(g_statsX, textY, buf, textColor);
+
+    uiEnd();
+}
+
+
 // Zeichnet alle Dreiecke der Liste mit ihrer eigenen Farbe.
 static void drawTriangles(const std::vector<Triangle>& triangles) {
     glBegin(GL_TRIANGLES);
     for (const Triangle& t : triangles) {
         glColor3f(t.color.x, t.color.y, t.color.z);
         triangle(t.a, t.b, t.c);
-    }
-    glEnd();
-}
-
-static void drawPyramid(float x, float z, float halfSize, float height) {
-    Vec3 p0 = {x - halfSize, 0, z + halfSize};
-    Vec3 p1 = {x + halfSize, 0, z + halfSize};
-    Vec3 p2 = {x + halfSize, 0, z - halfSize};
-    Vec3 p3 = {x - halfSize, 0, z - halfSize};
-    Vec3 top = {x, height, z};
-    glBegin(GL_TRIANGLES);
-    triangle(p0, p1, top);
-    triangle(p1, p2, top);
-    triangle(p2, p3, top);
-    triangle(p3, p0, top);
-    glEnd();
-}
-
-static void drawGround() {
-    const int   range = 120;
-    const float tile  = 4.0f;
-    glBegin(GL_QUADS);
-    glNormal3f(0, 1, 0);
-    for (int i = -range / 4; i < range / 4; ++i) {
-        for (int j = -range / 4; j < range / 4; ++j) {
-            if ((i + j) & 1) glColor3f(0.30f, 0.55f, 0.30f);
-            else             glColor3f(0.25f, 0.48f, 0.26f);
-            float x = i * tile, z = j * tile;
-            glVertex3f(x, 0, z + tile);
-            glVertex3f(x + tile, 0, z + tile);
-            glVertex3f(x + tile, 0, z);
-            glVertex3f(x, 0, z);
-        }
     }
     glEnd();
 }
@@ -271,52 +352,15 @@ static float hash01(int i, int j, int salt) {
     return (h % 10000) / 10000.0f;
 }
 
-static void drawScene(float time) {
-    drawGround();
-
-    // "Stadt" aus Quadern rund um die Mitte.
-    for (int i = -5; i <= 5; ++i) {
-        for (int j = -5; j <= 5; ++j) {
-            if (std::abs(i) < 2 && std::abs(j) < 2) continue; // Platz in der Mitte frei lassen
-            if (hash01(i, j, 1) < 0.3f) continue;             // ein paar Luecken
-            float h = 2.0f + hash01(i, j, 2) * 14.0f;
-            float w = 3.0f + hash01(i, j, 3) * 3.0f;
-            glColor3f(0.45f + hash01(i, j, 4) * 0.4f,
-                      0.45f + hash01(i, j, 5) * 0.4f,
-                      0.50f + hash01(i, j, 6) * 0.4f);
-            drawBox(i * 10.0f, 0.0f, j * 10.0f, w, h, w);
-        }
-    }
-
-    // Pyramiden am Platz
-    glColor3f(0.85f, 0.70f, 0.35f);
-    drawPyramid(-8.0f, -8.0f, 2.0f, 4.0f);
-    drawPyramid(8.0f, -8.0f, 2.0f, 4.0f);
-    drawPyramid(-8.0f, 8.0f, 2.0f, 4.0f);
-    drawPyramid(8.0f, 8.0f, 2.0f, 4.0f);
-
-    // Sockel + schwebender, rotierender Wuerfel in der Mitte
-    glColor3f(0.6f, 0.6f, 0.65f);
-    drawBox(0.0f, 0.0f, 0.0f, 3.0f, 0.5f, 3.0f);
-
-    glPushMatrix();
-    glTranslatef(0.0f, 2.5f + 0.4f * std::sin(time * 2.0f), 0.0f);
-    glRotatef(time * 45.0f, 0.0f, 1.0f, 0.0f);
-    glRotatef(time * 30.0f, 1.0f, 0.0f, 0.0f);
-    glColor3f(0.9f, 0.25f, 0.2f);
-    drawBox(0.0f, -0.75f, 0.0f, 1.5f, 1.5f, 1.5f);
-    glPopMatrix();
-}
-
-// Baut dieselbe Szene wie drawScene als Dreiecksliste auf (Grundlage fuer k-d Tree und Ray Casting).
-// Der Wuerfel in der Mitte steht hier fest (keine Rotation), weil der k-d Tree nur fuer
-// unbewegte Geometrie gilt.
+// Baut die Szene als Dreiecksliste auf (Grundlage fuer Zeichnen, k-d Tree und Ray Casting):
+// Boden, "Stadt" aus Quadern, vier Pyramiden, Sockel und Wuerfel in der Mitte.
+// Der Wuerfel steht fest (keine Rotation), weil der k-d Tree nur fuer unbewegte Geometrie gilt.
 static void buildSceneTriangles(std::vector<Triangle>& triangles) {
     triangles.clear();
 
     addGround(triangles);
 
-    // "Stadt" aus Quadern rund um die Mitte (gleiche Werte wie in drawScene).
+    // "Stadt" aus Quadern rund um die Mitte.
     for (int i = -5; i <= 5; ++i) {
         for (int j = -5; j <= 5; ++j) {
             if (std::abs(i) < 2 && std::abs(j) < 2) continue; // Platz in der Mitte frei lassen
@@ -434,9 +478,10 @@ static void render(float time) {
     const float sunDir[] = {0.4f, 1.0f, 0.3f, 0.0f}; // w = 0 -> gerichtetes Licht
     glLightfv(GL_LIGHT0, GL_POSITION, sunDir);
 
-    // Die Szene kommt jetzt aus der Dreiecksliste (buildSceneTriangles) statt aus drawScene.
+    // Szene aus der Dreiecksliste (buildSceneTriangles)
     drawTriangles(g_triangles);
     drawCrosshair();
+    drawToolbar();
 
     SwapBuffers(g_hdc);
 }
@@ -506,6 +551,16 @@ int main() {
     buildSceneTriangles(g_triangles);
     std::printf("Dreiecke in der Liste: %zu\n", g_triangles.size());
 
+    // k-d Tree bauen und Kennzahlen ausgeben
+    rebuildKdTree();
+
+    // Schrift und Leiste oben vorbereiten
+    if (!uiInit(g_hdc)) {
+        MessageBoxA(nullptr, "Schrift fuer die Leiste konnte nicht erstellt werden.", "Fehler", MB_ICONERROR);
+        return 1;
+    }
+    layoutToolbar();
+
     using Clock     = std::chrono::steady_clock;
     auto start      = Clock::now();
     auto last       = start;
@@ -524,6 +579,11 @@ int main() {
         float dt  = std::chrono::duration<float>(now - last).count();
         last      = now;
         if (dt > 0.1f) dt = 0.1f; // grosse Spruenge vermeiden (z.B. beim Fenster ziehen)
+
+        if (g_rebuildTree) { // Parameter wurden ueber einen Button geaendert
+            g_rebuildTree = false;
+            rebuildKdTree();
+        }
 
         updateCamera(dt);
         render(std::chrono::duration<float>(now - start).count());

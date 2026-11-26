@@ -35,7 +35,7 @@ void addBox(std::vector<Triangle>& triangles, float x, float y, float z,
 
 void addPyramid(std::vector<Triangle>& triangles, float x, float z, float halfSize, float height,
                 Vec3 color) {
-    // gleiche Punkte und Reihenfolge wie drawPyramid
+    // 4 Ecken der Grundflaeche (gegen den Uhrzeigersinn von oben) und die Spitze
     const Vec3 p0  = {x - halfSize, 0, z + halfSize};
     const Vec3 p1  = {x + halfSize, 0, z + halfSize};
     const Vec3 p2  = {x + halfSize, 0, z - halfSize};
@@ -49,7 +49,7 @@ void addPyramid(std::vector<Triangle>& triangles, float x, float z, float halfSi
 }
 
 void addGround(std::vector<Triangle>& triangles) {
-    // gleiche Werte wie drawGround: 60 x 60 Kacheln mit 4 Einheiten Kantenlaenge
+    // 60 x 60 Kacheln mit 4 Einheiten Kantenlaenge, abwechselnd zwei Gruentoene
     const int   range = 120;
     const float tile  = 4.0f;
     const Vec3  light = {0.30f, 0.55f, 0.30f};

@@ -5,7 +5,7 @@
 #include "Geometry.h"
 
 // Haengt einen Quader als 12 Dreiecke an die Liste an.
-// x, z = Mitte, y = Unterseite, sx, sy, sz = volle Kantenlaengen (wie bei drawBox).
+// x, z = Mitte, y = Unterseite, sx, sy, sz = volle Kantenlaengen.
 void addBox(std::vector<Triangle>& triangles, float x, float y, float z,
             float sx, float sy, float sz, Vec3 color);
 

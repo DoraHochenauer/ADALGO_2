@@ -4,7 +4,7 @@ project(Scene3D CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(Scene3D src/main.cpp src/Scene.cpp)
+add_executable(Scene3D src/main.cpp src/Scene.cpp src/KdTree.cpp src/Ui.cpp)
 
 # OpenGL und GLU sind bei Windows/MinGW schon dabei - keine externen Bibliotheken noetig.
 target_link_libraries(Scene3D PRIVATE opengl32 glu32 gdi32 user32)
