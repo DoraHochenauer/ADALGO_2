@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "Geometry.h"
+
 // ---------------------------------------------------------------------------
 // Globaler Zustand
 // ---------------------------------------------------------------------------
@@ -31,23 +33,6 @@ static bool  g_keys[256]     = {};
 static bool  g_mouseCaptured = false;
 
 static constexpr float PI = 3.14159265358979f;
-
-struct Vec3 {
-    float x, y, z;
-};
-
-static Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-static Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-static Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-
-static Vec3 cross(Vec3 a, Vec3 b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-
-static Vec3 normalize(Vec3 v) {
-    float len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    return len > 0.0f ? v * (1.0f / len) : v;
-}
 
 // Kamera: Position + Blickwinkel. yaw = 0 schaut entlang -Z.
 struct Camera {
