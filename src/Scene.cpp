@@ -48,6 +48,39 @@ void addPyramid(std::vector<Triangle>& triangles, float x, float z, float halfSi
     triangles.push_back({p3, p0, top, color});
 }
 
+void addSphere(std::vector<Triangle>& triangles, Vec3 center, float radius, int slices, int stacks,
+               Vec3 color) {
+    const float PI = 3.14159265358979f;
+
+    // Punkt auf der Kugel: i = Breitenkreis (0 = Nordpol oben, stacks = Suedpol unten),
+    //                      j = Laengenkreis (0 bis slices einmal rundherum)
+    auto point = [&](int i, int j) {
+        const float theta = PI * i / stacks;        // Winkel von oben: 0 bis PI
+        const float phi   = 2.0f * PI * j / slices; // Winkel rundherum: 0 bis 2 PI
+        return Vec3{center.x + radius * std::sin(theta) * std::cos(phi),
+                    center.y + radius * std::cos(theta),
+                    center.z + radius * std::sin(theta) * std::sin(phi)};
+    };
+
+    // Jedes Feld zwischen zwei Breiten- und zwei Laengenkreisen = 2 Dreiecke.
+    //   a = (i, j)      d = (i, j+1)       oben
+    //   b = (i+1, j)    c = (i+1, j+1)     unten
+    // Reihenfolge a-c-b und a-d-c: von aussen gesehen gegen den Uhrzeigersinn (GL_CULL_FACE).
+    for (int i = 0; i < stacks; ++i) {
+        for (int j = 0; j < slices; ++j) {
+            const Vec3 a = point(i, j);
+            const Vec3 b = point(i + 1, j);
+            const Vec3 c = point(i + 1, j + 1);
+            const Vec3 d = point(i, j + 1);
+
+            // Am Nordpol sind a und d derselbe Punkt, am Suedpol b und c:
+            // dort waere eines der beiden Dreiecke nur ein Strich -> weglassen.
+            if (i != stacks - 1) triangles.push_back({a, c, b, color});
+            if (i != 0)          triangles.push_back({a, d, c, color});
+        }
+    }
+}
+
 void addGround(std::vector<Triangle>& triangles) {
     // 60 x 60 Kacheln mit 4 Einheiten Kantenlaenge, abwechselnd zwei Gruentoene
     const int   range = 120;

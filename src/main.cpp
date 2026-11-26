@@ -424,8 +424,8 @@ static float hash01(int i, int j, int salt) {
 }
 
 // Baut die Szene als Dreiecksliste auf (Grundlage fuer Zeichnen, k-d Tree und Ray Casting):
-// Boden, "Stadt" aus Quadern, vier Pyramiden, Sockel und Wuerfel in der Mitte.
-// Der Wuerfel steht fest (keine Rotation), weil der k-d Tree nur fuer unbewegte Geometrie gilt.
+// Boden, "Stadt" aus Quadern, vier Pyramiden, Sockel und Kugel in der Mitte.
+// Alles steht fest (keine Bewegung), weil der k-d Tree nur fuer unbewegte Geometrie gilt.
 static void buildSceneTriangles(std::vector<Triangle>& triangles) {
     triangles.clear();
 
@@ -452,9 +452,10 @@ static void buildSceneTriangles(std::vector<Triangle>& triangles) {
     addPyramid(triangles, -8.0f, 8.0f, 2.0f, 4.0f, sand);
     addPyramid(triangles, 8.0f, 8.0f, 2.0f, 4.0f, sand);
 
-    // Sockel + Wuerfel in der Mitte (Wuerfel schwebt fest auf 1.75 bis 3.25 Hoehe)
+    // Sockel + Kugel in der Mitte (Kugel schwebt fest: Mitte auf 2.5 Hoehe, Radius 1 -> 1.5 bis 3.5)
+    // 48 x 24 -> 48 * (2 * 24 - 2) = 2208 kleine Dreiecke
     addBox(triangles, 0.0f, 0.0f, 0.0f, 3.0f, 0.5f, 3.0f, {0.6f, 0.6f, 0.65f});
-    addBox(triangles, 0.0f, 1.75f, 0.0f, 1.5f, 1.5f, 1.5f, {0.9f, 0.25f, 0.2f});
+    addSphere(triangles, {0.0f, 2.5f, 0.0f}, 1.0f, 48, 24, {0.9f, 0.25f, 0.2f});
 }
 
 static void setupGL() {

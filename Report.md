@@ -30,15 +30,15 @@ Anforderungen:
 
 | Datei | Inhalt |
 |---|---|
-| `src/main.cpp` | Fenster, OpenGL-Setup, Kamera, Eingabe, Zeichnen der Szene, Hauptschleife |
+| `src/main.cpp` | Fenster, OpenGL-Setup, Kamera, Eingabe, Zeichnen der Szene, Leiste oben mit Buttons, Drahtgitter der k-d Zellen, Hauptschleife |
 | `src/Geometry.h` | `Vec3` und Vektor-Rechenfunktionen (`+`, `-`, `*`, `cross`, `normalize`), `Triangle` (drei Eckpunkte + Farbe), `AABB` (Kasten: kleinste und größte Ecke) |
 | `src/Ui.h/.cpp` | einfache Bedienelemente über der Szene: Text (Windows-Schrift über `wglUseFontBitmaps`), Rechtecke, Buttons |
 | `src/KdTree.h/.cpp` | `KdNode`: Knoten des k-d Trees (Kasten, Achse, Teilungswert, Kinder, Dreiecks-Nummern im Blatt); `computeBox`: Kasten um eine Menge von Dreiecken |
-| `src/Scene.h/.cpp` | Bausteine für die Dreiecksliste: `addBox` (Quader, 12 Dreiecke), `addPyramid` (4 Dreiecke), `addGround` (Boden, 2 Dreiecke pro Kachel) |
+| `src/Scene.h/.cpp` | Bausteine für die Dreiecksliste: `addBox` (Quader, 12 Dreiecke), `addPyramid` (4 Dreiecke), `addSphere` (Kugel aus vielen kleinen Dreiecken), `addGround` (Boden, 2 Dreiecke pro Kachel) |
 
 `Vec3` stand ursprünglich in `main.cpp`. Wir haben es in einen eigenen Header verschoben, damit auch Szene, k-d Tree und Ray Casting es benutzen können. Die Funktionen sind dort `inline` statt `static`, damit sie in mehreren Übersetzungseinheiten verwendet werden dürfen.
 
-**TODO:** Tabelle ergänzen, sobald Drahtgitter und Ray Casting dazukommen.
+**TODO:** Tabelle ergänzen, sobald Ray Casting dazukommt.
 
 ## 4. Szene und Kamera
 
@@ -47,7 +47,7 @@ Die Szene wird im Programm erzeugt (kein Datei-Import):
 - Boden aus Schachbrett-Kacheln
 - „Stadt“ aus Quadern auf einem 11 × 11 Raster, Höhe, Breite und Farbe per deterministischem Pseudo-Zufall (die Szene sieht bei jedem Start gleich aus)
 - vier Pyramiden und ein Sockel in der Mitte
-- ein Würfel, der über dem Sockel schwebt (ursprünglich rotierend, jetzt fest, siehe unten)
+- eine Kugel aus 2208 kleinen Dreiecken, die über dem Sockel schwebt (ersetzt den ursprünglich rotierenden Würfel, siehe unten)
 
 Kamera (Ego-Perspektive):
 
@@ -61,6 +61,7 @@ Kamera (Ego-Perspektive):
 | Mausrad | zoomen |
 | Esc | Maus freigeben / beenden |
 | Buttons in der Leiste oben | k-d Tree Parameter ändern (siehe Abschnitt 5) |
+| Button „Drahtgitter“ in der Leiste | Zellen des k-d Trees ein- und ausblenden (siehe Abschnitt 6) |
 
 Damit sind die drei geforderten Kamerabewegungen abgedeckt: **Rotation** (Maus / Pfeiltasten), **Pan** (Verschieben mit W A S D, Leertaste, Strg) und **Zoom** (Mausrad). Der Zoom verändert das Sichtfeld (Field of View) der Perspektive in 5°-Schritten zwischen 15° und 90° (Start: 70°), statt die Kamera zu bewegen. So bleibt die Kameraposition und damit der Ursprung des Strahls beim Zoomen gleich.
 
@@ -103,23 +104,40 @@ Jede der 6 Seitenflächen besteht aus 4 dieser Ecken und wird entlang einer Diag
 
 **Prüfung:** Die Dreiecksliste wird mit `drawTriangles` gezeichnet (für jedes Dreieck Farbe setzen, dann Normale berechnen und die drei Ecken zeichnen). Ein schwebender Test-Quader (12 Dreiecke) wurde von allen 6 Seiten angeschaut: alle Flächen sind sichtbar, keine ist durch `GL_CULL_FACE` verschwunden. Damit stimmt die Reihenfolge der Ecken.
 
-Die Unterseite bleibt bei `addBox` drin, obwohl die Quader der Stadt auf dem Boden stehen: die Funktion soll auch für schwebende Quader (z. B. den Würfel in der Mitte) stimmen.
+Die Unterseite bleibt bei `addBox` drin, obwohl die Quader der Stadt auf dem Boden stehen: die Funktion soll auch für schwebende Quader (z. B. den Würfel, der anfangs in der Mitte schwebte) stimmen.
 
 **Pyramide → 4 Dreiecke.** Gleiche Punkte und Reihenfolge wie `drawPyramid` (4 Ecken der Grundfläche auf y = 0 und die Spitze). Die Grundfläche wird weggelassen: sie liegt auf dem Boden, die Kamera kann nicht unter 0.5 Höhe, also kann ein Strahl sie nie treffen.
 
 **Boden → 2 Dreiecke pro Kachel.** 60 × 60 Kacheln mit 4 Einheiten Kantenlänge, abwechselnd zwei Grüntöne, jede Kachel von oben gesehen gegen den Uhrzeigersinn in 2 Dreiecke geteilt.
 
-**Ganze Szene.** `buildSceneTriangles` baut beim Start dieselbe Szene wie vorher `drawScene` als Liste auf, mit denselben Pseudo-Zufallswerten. Gezeichnet wird danach nur noch die Liste, damit man genau das sieht, was auch im k-d Tree landet. Beides gleichzeitig zu zeichnen geht nicht: identische Flächen an derselben Stelle flackern (Z-Fighting). Die alten Zeichenfunktionen (`drawScene`, `drawBox`, `drawPyramid`, `drawGround`) wurden dadurch nicht mehr aufgerufen und deshalb entfernt. Der Würfel in der Mitte rotierte ursprünglich; da ein k-d Tree nur für unbewegte Geometrie gilt (sonst müsste er jedes Frame neu gebaut werden), steht er jetzt fest auf 1.75 bis 3.25 Höhe.
+**Kugel → viele kleine Dreiecke.** `addSphere` (`src/Scene.cpp`) baut eine UV-Kugel wie einen Globus: `stacks` Breitenkreise von oben nach unten und `slices` Längenkreise rundherum. Ein Punkt auf der Kugel ergibt sich aus zwei Winkeln, θ von 0 (Nordpol) bis π (Südpol) und φ von 0 bis 2π:
+
+```
+x = Mitte.x + r · sin θ · cos φ
+y = Mitte.y + r · cos θ
+z = Mitte.z + r · sin θ · sin φ
+```
+
+Jedes Feld zwischen zwei Breiten- und zwei Längenkreisen wird in 2 Dreiecke geteilt, mit den Ecken a = (i, j), b = (i+1, j), c = (i+1, j+1), d = (i, j+1). Die Reihenfolge a–c–b und a–d–c läuft von außen gesehen gegen den Uhrzeigersinn (wegen `GL_CULL_FACE`). An den Polen fallen zwei Ecken eines Felds zusammen (am Nordpol a und d, am Südpol b und c); das jeweils entartete Dreieck (nur ein Strich, Fläche 0) wird weggelassen. Daraus folgen `slices · (2 · stacks − 2)` Dreiecke.
+
+In der Szene: Mitte (0, 2.5, 0), Radius 1 (schwebt also von 1.5 bis 3.5 Höhe über dem Sockel), 48 × 24 → 48 · 46 = **2208 Dreiecke**. **Prüfung:** Ein kleines Testprogramm hat für alle 2208 Dreiecke nachgerechnet, dass die Normale `cross(b − a, c − a)` nach außen zeigt (Skalarprodukt mit „Schwerpunkt − Mitte“ > 0) und kein Dreieck die Fläche 0 hat.
+
+Die Kugel ersetzt den Würfel, damit die Szene auch ein Objekt aus vielen kleinen, eng beieinanderliegenden Dreiecken enthält. Für den k-d Tree ist das der Gegenfall zu den großen Quadern: viele Dreiecke auf wenig Raum.
+
+**Ganze Szene.** `buildSceneTriangles` baut beim Start dieselbe Szene wie vorher `drawScene` als Liste auf, mit denselben Pseudo-Zufallswerten. Gezeichnet wird danach nur noch die Liste, damit man genau das sieht, was auch im k-d Tree landet. Beides gleichzeitig zu zeichnen geht nicht: identische Flächen an derselben Stelle flackern (Z-Fighting). Die alten Zeichenfunktionen (`drawScene`, `drawBox`, `drawPyramid`, `drawGround`) wurden dadurch nicht mehr aufgerufen und deshalb entfernt. Der Würfel in der Mitte rotierte ursprünglich; da ein k-d Tree nur für unbewegte Geometrie gilt (sonst müsste er jedes Frame neu gebaut werden), stand er danach fest auf 1.75 bis 3.25 Höhe. Inzwischen ist er durch eine feste Kugel ersetzt (siehe „Kugel“ oben).
 
 | Teil | Anzahl | Dreiecke |
 |---|---|---|
 | Boden | 3600 Kacheln | 7200 |
 | Quader der Stadt | 71 | 852 |
 | Pyramiden | 4 | 16 |
-| Sockel + Würfel | 2 | 24 |
-| **gesamt** | | **8092** |
+| Sockel | 1 | 12 |
+| Kugel (48 × 24) | 1 | 2208 |
+| **gesamt** | | **10288** |
 
-Der Boden macht fast 90 % aller Dreiecke aus. Für den k-d Tree ist das ein interessanter Fall: viele kleine, flache Dreiecke in einer Ebene und wenige große, hohe Quader.
+Mit Würfel statt Kugel waren es 8092 Dreiecke (Sockel + Würfel = 24); die Messungen in Abschnitt 5 bis einschließlich „Verbesserung der Teilung“ stammen von dieser Szene.
+
+Der Boden macht etwa 70 % aller Dreiecke aus, die Kugel gut 20 %. Für den k-d Tree ist das ein interessanter Fall: viele kleine, flache Dreiecke in einer Ebene, wenige große, hohe Quader und eine Kugel mit vielen kleinen Dreiecken auf engem Raum.
 - Umgang mit dem rotierenden Würfel (bewegte Geometrie passt nicht zu einem statischen Baum)
 - Zoom ergänzen (Angabe verlangt Rotation, Pan, Zoom)
 
@@ -185,7 +203,7 @@ N = 5 liegt in der Mitte zwischen einem tiefen Baum mit sehr wenigen Dreiecken p
 **Einstellbare Parameter (Leiste oben).** Die Abbruchwerte stehen nicht fest im Code (Kritik aus Assignment 1), sondern in `KdParams` mit Startwerten (5 und 20). Im Programm lassen sie sich über eine Leiste am oberen Fensterrand ändern:
 
 ```
-min. Dreiecke [-] 5 [+]   max. Tiefe [-] 20 [+]   3171 Knoten | 1586 Blaetter | Tiefe 15 | max. 50 pro Blatt | 9.7 ms
+min. Dreiecke [-] 5 [+]   max. Tiefe [-] 20 [+]   [Drahtgitter: aus]   3171 Knoten | 1586 Blaetter | Tiefe 15 | max. 50 pro Blatt | 9.7 ms
 ```
 
 - Ein Klick auf `-` / `+` ändert den Wert um 1 (erlaubt: min. Dreiecke 1 bis 1000, Tiefe 0 bis 40) und baut den Baum sofort neu.
@@ -240,12 +258,76 @@ Mit der neuen Regel passt die Zahl der Blätter zur Abschätzung (8092 / 5 ≈ 1
 
 Jetzt wirkt der Parameter wie erwartet: größeres N → weniger, aber vollere Blätter, flacherer Baum, kürzere Bauzeit. Zwischen 1 und 5 ändert sich nichts, weil die Blätter dort schon vorher durch Abbruch 3 enden. Das größte Blatt bleibt bei 50 Dreiecken: Dort liegen alle Dreiecke über jeder möglichen Ebene, z. B. viele Hauswände und Bodenkacheln, die sich in einer kleinen Zelle treffen.
 
+### Szene mit Kugel
+
+Nach dem Austausch Würfel → Kugel (10288 statt 8092 Dreiecke, Standardwerte 5 / 20, Debug-Build, eine Messung):
+
+| Szene | Knoten | Blätter | Tiefe | pro Dreieck | max. pro Blatt | Bauzeit |
+|---|---|---|---|---|---|---|
+| mit Würfel (8092 Dreiecke) | 3171 | 1586 | 15 | 2.45 | 50 | 9.7 ms |
+| mit Kugel (10288 Dreiecke) | 7323 | 3662 (0 leer) | 19 | 3.41 | 78 | 42.2 ms |
+
+Obwohl nur gut 2000 Dreiecke dazukommen, hat der Baum mehr als doppelt so viele Knoten und ist 4 Ebenen tiefer. Die 2208 Kugel-Dreiecke liegen auf sehr kleinem Raum, um sie bis auf wenige Dreiecke pro Blatt zu trennen, braucht es viele zusätzliche Teilungen in diesem Bereich. Jede dieser Teilungsebenen schneidet auch durch Boden- und Sockeldreiecke in der Nähe, deshalb steigt die Mehrfachspeicherung auf 3.41.
+
 **TODO:**
+- Tiefe 19 liegt knapp unter der Grenze 20: prüfen, ob die max. Tiefe jetzt greift, und die Tests mit anderen Abbruchwerten für die Szene mit Kugel wiederholen
+- Bauzeit mehrmals messen (bisher nur eine Messung)
 - im Fenster prüfen (Drahtgitter)
 
 ## 6. Drahtgitter-Darstellung
 
-**TODO:** Button „Drahtgitter ein/aus“ in der Leiste oben, Linien in Blau (0, 0, 1), was genau gezeichnet wird (Blätter / alle Knoten).
+Die Zellen des k-d Trees lassen sich als blaues Drahtgitter über der Szene einblenden. Ein- und ausgeschaltet wird es über einen Button in der Leiste oben.
+
+### Button „Drahtgitter“
+
+Der Button nutzt dieselbe Leiste wie die Parameter-Buttons (Abschnitt 5) und wurde an vier Stellen in `main.cpp` ergänzt:
+
+| Stelle | Änderung |
+|---|---|
+| globaler Zustand | `g_showWireframe` (Start: `false`), merkt sich, ob das Drahtgitter angezeigt wird |
+| `enum ButtonId` | neuer Eintrag `BTN_WIREFRAME`, **vor** `BTN_COUNT`; dadurch wird `g_buttons[BTN_COUNT]` automatisch um einen Platz größer, und die Schleifen über alle Buttons (Zeichnen, Klick) erfassen ihn ohne weitere Änderung |
+| `onButton` | `BTN_WIREFRAME` schaltet nur `g_showWireframe` um (`!g_showWireframe`) und kehrt sofort zurück, ohne `g_rebuildTree` zu setzen: der Baum selbst ändert sich dabei nicht und muss nicht neu gebaut werden |
+| `layoutToolbar` | Platz rechts neben `max. Tiefe [+]`, vor den Kennzahlen. Breite = Breite des längeren Texts „Drahtgitter: aus“ + Rand, damit beide Beschriftungen passen |
+| `drawToolbar` | Die Beschriftungen standen als feste Liste `{"-", "+", "-", "+"}` im Code. Der neue Button bekommt dort einen leeren Eintrag; seine Beschriftung wird beim Zeichnen je nach Zustand gesetzt: „Drahtgitter: an“ / „Drahtgitter: aus“ |
+
+```
+min. Dreiecke [-] 5 [+]   max. Tiefe [-] 20 [+]   [Drahtgitter: aus]   Kennzahlen ...
+```
+
+### Was gezeichnet wird: nur die Blätter
+
+Gezeichnet werden die Kästen (`box`) aller **Blätter**, nicht aller Knoten. Weil beim Aufbau der Kasten des Elternknotens an der Ebene zerschnitten wird (Abschnitt 5, Schritt 6), füllen die Blätter zusammen den ganzen Szenenkasten lückenlos und ohne Überlappung. Ihre Kanten enthalten damit schon alle Teilungsebenen. Würden auch die inneren Knoten gezeichnet, lägen viele Linien doppelt übereinander, ohne dass man mehr sieht.
+
+Da das Drahtgitter in jedem Bild aus `g_kdRoot` gezeichnet wird, zeigt es nach einem Neuaufbau über die Parameter-Buttons sofort den neuen Baum.
+
+### Umsetzung
+
+Drei kleine Funktionen in `main.cpp`, direkt unter `drawTriangles`:
+
+1. **`drawBoxEdges(const AABB&)`** zeichnet die 12 Kanten eines Kastens. Aus `min` und `max` entstehen die 8 Ecken (pro Achse entweder der kleinste oder der größte Wert). Die Nummerierung ist hier anders als bei `addBox`: 0–3 laufen rundherum um die **Unterseite**, 4–7 in derselben Reihenfolge um die **Oberseite**. Damit lassen sich die Kanten einfach aufschreiben:
+
+   | Kanten | Ecken-Paare |
+   |---|---|
+   | unten rundherum | 0–1, 1–2, 2–3, 3–0 |
+   | oben rundherum | 4–5, 5–6, 6–7, 7–4 |
+   | senkrecht | 0–4, 1–5, 2–6, 3–7 |
+
+   Gezeichnet wird mit `GL_LINES`: je zwei Punkte ergeben eine Linie.
+
+2. **`drawLeafBoxes(const KdNode&)`** läuft rekursiv durch den Baum (wie `collectStats`): bei einem Blatt den Kasten zeichnen, sonst für beide Kinder weitermachen.
+
+3. **`drawKdWireframe(const KdNode&)`** stellt die Zeichen-Einstellungen für Linien ein, zeichnet und stellt sie wieder her:
+   - `glPushAttrib` / `glPopAttrib` merken sich die aktuellen Einstellungen und setzen sie danach zurück, damit für die Szene im nächsten Bild wieder alles wie vorher ist.
+   - Licht aus (`glDisable(GL_LIGHTING)`): mit Licht würden die Linien schattiert und hätten nicht genau die gewünschte Farbe.
+   - Farbe Blau (0, 0, 1), Linienbreite 1.
+   - Tiefentest bleibt an: Linien hinter Häusern werden verdeckt, so sieht man, welche Zelle wo im Raum liegt. Der Nebel bleibt ebenfalls an, entfernte Linien verblassen wie die Szene.
+
+**Reihenfolge in `render`.** Der Aufruf `if (g_showWireframe) drawKdWireframe(*g_kdRoot);` steht direkt nach `drawTriangles`: Das Drahtgitter ist 3D und braucht die Kamera aus `gluLookAt`; danach folgen Fadenkreuz und Leiste, die auf 2D umschalten und oben drauf liegen.
+
+**TODO:**
+- im Fenster prüfen und Screenshot einfügen
+- Z-Fighting am Boden prüfen: viele Zellkanten liegen genau bei y = 0 im Boden. Falls sie flackern, die Dreiecke mit `glPolygonOffset` (`GL_POLYGON_OFFSET_FILL`) minimal nach hinten schieben, damit die Linien gewinnen
+- Performance: bei ca. 1600 Blättern sind das ca. 19 000 Linien pro Bild (im Immediate Mode), FPS mit und ohne Drahtgitter vergleichen
 
 ## 7. Ray Casting
 
