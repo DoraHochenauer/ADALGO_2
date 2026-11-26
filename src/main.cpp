@@ -41,6 +41,9 @@ static int   g_height  = 720;
 static bool  g_keys[256]     = {};
 static bool  g_mouseCaptured = false;
 
+static bool g_showWireframe = false;
+
+
 static constexpr float PI = 3.14159265358979f;
 
 // Zoom: Sichtfeld (vertikal, in Grad). Kleiner = naeher heran.
@@ -63,7 +66,7 @@ static constexpr int MAX_DEPTH_HI     = 40;
 static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // Buttons der Leiste
-enum ButtonId { BTN_MIN_TRIS_DEC, BTN_MIN_TRIS_INC, BTN_DEPTH_DEC, BTN_DEPTH_INC, BTN_COUNT };
+enum ButtonId { BTN_MIN_TRIS_DEC, BTN_MIN_TRIS_INC, BTN_DEPTH_DEC, BTN_DEPTH_INC, BTN_WIREFRAME, BTN_COUNT };
 
 static constexpr float BAR_HEIGHT = 36.0f; // Hoehe der Leiste in Pixeln
 static UiRect g_buttons[BTN_COUNT];        // Positionen der Buttons (layoutToolbar)
@@ -74,6 +77,13 @@ static float  g_mouseX = -1.0f, g_mouseY = -1.0f; // Mausposition (fuer Hover-Ef
 
 // Fuehrt die Aktion eines Buttons aus.
 static void onButton(int id) {
+    //Button für Wireframe soll kein rebuild des trees auslösen
+    if (id == BTN_WIREFRAME) {
+        g_showWireframe = !g_showWireframe;
+        return;
+    }
+
+
     switch (id) {
     case BTN_MIN_TRIS_DEC: g_kdParams.minTriangles = clampInt(g_kdParams.minTriangles - 1, MIN_TRIANGLES_LO, MIN_TRIANGLES_HI); break;
     case BTN_MIN_TRIS_INC: g_kdParams.minTriangles = clampInt(g_kdParams.minTriangles + 1, MIN_TRIANGLES_LO, MIN_TRIANGLES_HI); break;
@@ -290,6 +300,9 @@ static void layoutToolbar() {
     g_depthValueX = x;                                    x += valueW + pad;
     g_buttons[BTN_DEPTH_INC] = {x, btnY, btnW, btnH};     x += btnW + group;
 
+    const float wireW = uiTextWidth("Drahtgitter: aus") + 2 * pad;
+    g_buttons[BTN_WIREFRAME] = {x, btnY, wireW, btnH};  x += wireW + group;
+
     g_statsX = x;
 }
 
@@ -319,11 +332,15 @@ static void drawToolbar() {
     uiText(g_depthValueX + (valueW - uiTextWidth(buf)) * 0.5f, textY, buf, textColor);
 
     // Buttons (bei freier Maus heben sie sich ab, wenn der Zeiger darueber ist)
-    static const char* labels[BTN_COUNT] = {"-", "+", "-", "+"};
+    static const char* labels[BTN_COUNT] = {"-", "+", "-", "+", ""};
     for (int i = 0; i < BTN_COUNT; ++i) {
+        const char* label = labels[i];
+        if (i == BTN_WIREFRAME) label = g_showWireframe ? "Drahtgitter: an" : "Drahtgitter: aus";
         bool hover = !g_mouseCaptured && g_buttons[i].contains(g_mouseX, g_mouseY);
-        uiButton(g_buttons[i], labels[i], hover);
+        uiButton(g_buttons[i], label, hover);
     }
+
+
 
     // Kennzahlen des aktuellen Baums
     std::snprintf(buf, sizeof(buf), "%d Knoten  |  %d Blaetter  |  Tiefe %d  |  max. %d pro Blatt  |  %.1f ms",
@@ -343,6 +360,60 @@ static void drawTriangles(const std::vector<Triangle>& triangles) {
     }
     glEnd();
 }
+
+// Malt die 12 Kanten eines Kastens.
+static void drawBoxEdges(const AABB& b) {
+    const Vec3 mn = b.min, mx = b.max;
+
+    // die 8 Ecken: 0-3 unten rundherum, 4-7 oben rundherum (gleiche Reihenfolge)
+    const Vec3 c[8] = {
+        {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mn.y, mx.z}, {mn.x, mn.y, mx.z}, // unten
+        {mn.x, mx.y, mn.z}, {mx.x, mx.y, mn.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}, // oben
+    };
+
+
+    // jede Kante = zwei Ecken-Nummern
+    const int edges[12][2] = {
+        {0, 1}, {1, 2}, {2, 3}, {3, 0},   // unten rundherum
+        {4, 5}, {5, 6}, {6, 7}, {7, 4},   // oben rundherum
+        {0, 4}, {1, 5}, {2, 6}, {3, 7},   // senkrecht
+    };
+
+    glBegin(GL_LINES);                    // je 2 Punkte = 1 Linie
+    for (const auto& e : edges) {
+        const Vec3& p = c[e[0]];
+        const Vec3& q = c[e[1]];
+        glVertex3f(p.x, p.y, p.z);
+        glVertex3f(q.x, q.y, q.z);
+    }
+    glEnd();
+}
+
+
+// Geht rekursiv durch den Baum und malt den Kasten jedes Blatts.
+// Blätter reichen, füllen den Raum aus
+static void drawLeafBoxes(const KdNode& node) {
+    if (node.isLeaf()) {
+        drawBoxEdges(node.box);
+        return;
+    }
+    drawLeafBoxes(*node.left);
+    drawLeafBoxes(*node.right);
+}
+
+// Zeichnet die Kanten aller Blatt-Zellen des k-d Trees in Blau.
+static void drawKdWireframe(const KdNode& root) {
+    glPushAttrib(GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT); // aktuelle Einstellungen merken
+    glDisable(GL_LIGHTING);           // ohne Licht: Linie hat genau die Farbe von glColor
+    glColor3f(0.0f, 0.0f, 1.0f);      // Blau
+    glLineWidth(1.0f);
+
+    drawLeafBoxes(root);
+
+    glPopAttrib();                    // Einstellungen wieder zurueck (Licht wieder an usw.)
+}
+
+
 
 // Deterministischer Pseudo-Zufall, damit die Szene jedes Mal gleich aussieht.
 static float hash01(int i, int j, int salt) {
@@ -480,10 +551,13 @@ static void render(float time) {
 
     // Szene aus der Dreiecksliste (buildSceneTriangles)
     drawTriangles(g_triangles);
+    if (g_showWireframe) drawKdWireframe(*g_kdRoot);
     drawCrosshair();
     drawToolbar();
 
     SwapBuffers(g_hdc);
+
+
 }
 
 // ---------------------------------------------------------------------------
