@@ -326,7 +326,6 @@ Drei kleine Funktionen in `main.cpp`, direkt unter `drawTriangles`:
 
 **TODO:**
 - im Fenster prüfen und Screenshot einfügen
-- Z-Fighting am Boden prüfen: viele Zellkanten liegen genau bei y = 0 im Boden. Falls sie flackern, die Dreiecke mit `glPolygonOffset` (`GL_POLYGON_OFFSET_FILL`) minimal nach hinten schieben, damit die Linien gewinnen
 - Performance: bei ca. 1600 Blättern sind das ca. 19 000 Linien pro Bild (im Immediate Mode), FPS mit und ohne Drahtgitter vergleichen
 
 ## 7. Ray Casting
