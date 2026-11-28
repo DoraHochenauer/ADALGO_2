@@ -31,7 +31,7 @@ Anforderungen:
 | Datei | Inhalt |
 |---|---|
 | `src/main.cpp` | Fenster, OpenGL-Setup, Kamera, Eingabe, Zeichnen der Szene, Leiste oben mit Buttons, Drahtgitter der k-d Zellen, Strahl per Enter mit Hervorhebung und Anzeige unten links, Hauptschleife |
-| `Ray.h/.cpp` (Hauptordner) | Klasse `Ray` (Ursprung, Richtung, Zähler): `intersectTriangle` (Möller-Trumbore), `intersectBox` (Slab-Test), `traverse` (rekursiv durch den k-d Tree), `raycastKdTree` (Einstieg) |
+| `src/Ray.h/.cpp` | Klasse `Ray` (Ursprung, Richtung, Zähler): `intersectTriangle` (Möller-Trumbore), `intersectBox` (Slab-Test), `traverse` (rekursiv durch den k-d Tree), `raycastKdTree` (Einstieg) |
 | `src/Geometry.h` | `Vec3` und Vektor-Rechenfunktionen (`+`, `-`, `*`, `cross`, `dot`, `normalize`), `Triangle` (drei Eckpunkte + Farbe), `AABB` (Kasten: kleinste und größte Ecke) |
 | `src/Ui.h/.cpp` | einfache Bedienelemente über der Szene: Text (Windows-Schrift über `wglUseFontBitmaps`), Rechtecke, Buttons |
 | `src/KdTree.h/.cpp` | `KdNode`: Knoten des k-d Trees (Kasten, Achse, Teilungswert, Kinder, Dreiecks-Nummern im Blatt); `computeBox`: Kasten um eine Menge von Dreiecken |
@@ -39,7 +39,6 @@ Anforderungen:
 
 `Vec3` stand ursprünglich in `main.cpp`. Wir haben es in einen eigenen Header verschoben, damit auch Szene, k-d Tree und Ray Casting es benutzen können. Die Funktionen sind dort `inline` statt `static`, damit sie in mehreren Übersetzungseinheiten verwendet werden dürfen.
 
-`Ray.h` und `Ray.cpp` liegen im Hauptordner, die übrigen Quellen in `src/`; `main.cpp` bindet den Header deshalb mit `#include "../Ray.h"` ein.
 
 ## 4. Szene und Kamera
 

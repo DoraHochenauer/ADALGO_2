@@ -25,7 +25,7 @@
 #include "Scene.h"
 #include "KdTree.h"
 #include "Ui.h"
-#include "../Ray.h" // Ray.h liegt eine Ebene hoeher als main.cpp
+#include "Ray.h"
 
 #include <windowsx.h> // GET_X_LPARAM / GET_Y_LPARAM
 

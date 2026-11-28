@@ -5,8 +5,8 @@
 #ifndef SCENE3D_RAY_H
 #define SCENE3D_RAY_H
 
-#include  "src/Geometry.h"
-#include  "src/KdTree.h"
+#include "Geometry.h"
+#include "KdTree.h"
 #include  <vector>
 
 class Ray {
