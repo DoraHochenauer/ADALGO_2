@@ -16,14 +16,17 @@ struct UiRect {
     bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-// Schrift einmal nach dem Erstellen des OpenGL-Kontexts anlegen. Gibt false bei Fehler zurueck.
+// Zwei Schriftgroessen: normal (16 Pixel, Leiste) und klein (13 Pixel, z. B. Steuerungshilfe).
+enum UiFont { UI_NORMAL, UI_SMALL };
+
+// Schriften einmal nach dem Erstellen des OpenGL-Kontexts anlegen. Gibt false bei Fehler zurueck.
 bool uiInit(HDC hdc);
 
 // Breite eines Texts in Pixeln (fuer das Anordnen der Elemente).
-float uiTextWidth(const char* text);
+float uiTextWidth(const char* text, UiFont font = UI_NORMAL);
 
 // Hoehe einer Textzeile in Pixeln.
-float uiTextHeight();
+float uiTextHeight(UiFont font = UI_NORMAL);
 
 // Ab hier bis uiEnd() wird in Pixel-Koordinaten ueber die Szene gezeichnet
 // (ohne Licht, Nebel und Tiefentest).
@@ -34,5 +37,5 @@ void uiEnd();
 // Farben: r, g, b jeweils 0 bis 1. Nur einfache Zeichen (keine Umlaute).
 void uiFillRect(const UiRect& r, Vec3 color);
 void uiOutlineRect(const UiRect& r, Vec3 color);
-void uiText(float x, float y, const char* text, Vec3 color); // x, y = obere linke Ecke des Texts
+void uiText(float x, float y, const char* text, Vec3 color, UiFont font = UI_NORMAL); // x, y = obere linke Ecke
 void uiButton(const UiRect& r, const char* label, bool hover);

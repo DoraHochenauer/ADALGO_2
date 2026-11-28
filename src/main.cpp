@@ -8,7 +8,8 @@
 //   Pfeiltasten             -> umsehen ohne Maus
 //   Leiste oben (Buttons)   -> k-d Tree Parameter aendern (nur bei freier Maus klickbar)
 //   Mausrad                 -> zoomen (Sichtfeld enger / weiter)
-//   Esc                   -> Maus freigeben (nochmal Esc: beenden)
+//   Enter                   -> Strahl in Blickrichtung schiessen (getroffenes Dreieck wird gelb)
+//   Esc                     -> Maus freigeben (nochmal Esc: beenden)
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -24,6 +25,7 @@
 #include "Scene.h"
 #include "KdTree.h"
 #include "Ui.h"
+#include "../Ray.h" // Ray.h liegt eine Ebene hoeher als main.cpp
 
 #include <windowsx.h> // GET_X_LPARAM / GET_Y_LPARAM
 
@@ -56,6 +58,18 @@ static constexpr float FOV_MAX = 90.0f;
 // ---------------------------------------------------------------------------
 static KdParams g_kdParams;            // Startwerte aus KdParams, aenderbar ueber die Buttons
 static bool     g_rebuildTree = false; // per Button gesetzt -> Baum in der Hauptschleife neu bauen
+static bool     g_castRay     = false; // per Enter gesetzt -> Strahl in der Hauptschleife schiessen
+static int      g_hitTriangle = -1;    // Nummer des getroffenen Dreiecks (-1 = keins)
+
+// Ergebnis des letzten Strahls, fuer die Anzeige unten links in der Szene.
+struct RayInfo {
+    bool  shot   = false; // schon mindestens einmal geschossen?
+    bool  stale  = false; // Baum wurde seitdem neu gebaut -> Zahlen gelten fuer den alten Baum
+    float t      = 0.0f;  // Abstand zum Treffer
+    int   nodes  = 0;     // besuchte Knoten
+    int   tested = 0;     // getestete Dreiecke
+};
+static RayInfo g_lastRay;
 
 // Erlaubte Bereiche fuer die Parameter.
 static constexpr int MIN_TRIANGLES_LO = 1;
@@ -169,6 +183,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_ESCAPE) {
             if (g_mouseCaptured) setMouseCaptured(false);
             else g_running = false;
+        }
+        if (wp == VK_RETURN && !(lp & (1 << 30))) { // Enter: Strahl schiessen (nicht bei Tastenwiederholung)
+            g_castRay = true;
         }
         if (wp < 256) g_keys[wp] = true;
         return 0;
@@ -350,12 +367,110 @@ static void drawToolbar() {
     uiEnd();
 }
 
+// Zeichnet unten links eine Box mit dem Ergebnis des letzten Strahls (Enter).
+static void drawRayInfo() {
+    const Vec3  boxColor  = {0.97f, 0.97f, 0.97f};
+    const Vec3  lineColor = {0.70f, 0.70f, 0.72f};
+    const Vec3  textColor = {0.10f, 0.10f, 0.10f};
+    const Vec3  hintColor = {0.45f, 0.45f, 0.50f};
+    const float pad       = 10.0f;
+    const float lineH     = uiTextHeight() + 2.0f;
+
+    // Inhalt: bis zu 3 Zeilen, je nach Zustand
+    char lines[3][160];
+    int  count = 0;
+    if (!g_lastRay.shot) {
+        std::snprintf(lines[count++], sizeof(lines[0]), "Strahl: Enter druecken");
+    } else {
+        if (g_hitTriangle < 0)
+            std::snprintf(lines[count++], sizeof(lines[0]), "Strahl: kein Treffer");
+        else
+            std::snprintf(lines[count++], sizeof(lines[0]), "Strahl: Dreieck %d, Abstand %.2f",
+                          g_hitTriangle, g_lastRay.t);
+
+        const double percent = 100.0 * g_lastRay.tested / g_triangles.size();
+        std::snprintf(lines[count++], sizeof(lines[0]),
+                      "%d Knoten besucht  |  %d von %zu Dreiecken getestet (%.1f %%)",
+                      g_lastRay.nodes, g_lastRay.tested, g_triangles.size(), percent);
+
+        if (g_lastRay.stale)
+            std::snprintf(lines[count++], sizeof(lines[0]), "(Baum wurde neu gebaut, Enter fuer neue Zahlen)");
+    }
+
+    // Box so breit wie die laengste Zeile
+    float textW = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        const float w = uiTextWidth(lines[i]);
+        if (w > textW) textW = w;
+    }
+    const float  boxH = count * lineH + 2.0f * pad - 2.0f;
+    const UiRect box  = {pad, g_height - pad - boxH, textW + 2.0f * pad, boxH};
+
+    uiBegin(g_width, g_height);
+    uiFillRect(box, boxColor);
+    uiOutlineRect(box, lineColor);
+    for (int i = 0; i < count; ++i) {
+        const bool hint = !g_lastRay.shot || (g_lastRay.stale && i == count - 1); // Hinweise grau
+        uiText(box.x + pad, box.y + pad + i * lineH, lines[i], hint ? hintColor : textColor);
+    }
+    uiEnd();
+}
+
+// Zeichnet oben rechts (unter der Leiste) eine kleine Box mit der Steuerung.
+static void drawControlsHelp() {
+    const Vec3  boxColor  = {0.97f, 0.97f, 0.97f};
+    const Vec3  lineColor = {0.70f, 0.70f, 0.72f};
+    const Vec3  keyColor  = {0.10f, 0.10f, 0.10f};
+    const Vec3  descColor = {0.40f, 0.40f, 0.45f};
+    const float pad       = 8.0f;
+    const float gap       = 12.0f;                       // Abstand Taste -> Beschreibung
+    const float lineH     = uiTextHeight(UI_SMALL) + 1.0f;
+
+    // links die Taste, rechts was sie macht (nur einfache Zeichen, keine Umlaute)
+    static const char* rows[][2] = {
+        {"Linksklick",       "Maus einfangen"},
+        {"Maus / Pfeile",    "umsehen"},
+        {"W A S D",          "bewegen"},
+        {"Leertaste / Strg", "hoch / runter"},
+        {"Shift",            "schneller"},
+        {"Mausrad",          "zoomen"},
+        {"Enter",            "Strahl schiessen"},
+        {"Esc",              "Maus freigeben / beenden"},
+        {"Leiste oben",      "nur bei freier Maus"},
+    };
+    const int count = static_cast<int>(sizeof(rows) / sizeof(rows[0]));
+
+    // Spaltenbreiten aus dem laengsten Eintrag
+    float keyW = 0.0f, descW = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        const float kw = uiTextWidth(rows[i][0], UI_SMALL);
+        const float dw = uiTextWidth(rows[i][1], UI_SMALL);
+        if (kw > keyW)  keyW  = kw;
+        if (dw > descW) descW = dw;
+    }
+    const float  boxW = pad + keyW + gap + descW + pad;
+    const float  boxH = pad + count * lineH + pad - 1.0f;
+    const UiRect box  = {g_width - 10.0f - boxW, BAR_HEIGHT + 10.0f, boxW, boxH};
+
+    uiBegin(g_width, g_height);
+    uiFillRect(box, boxColor);
+    uiOutlineRect(box, lineColor);
+    for (int i = 0; i < count; ++i) {
+        const float y = box.y + pad + i * lineH;
+        uiText(box.x + pad, y, rows[i][0], keyColor, UI_SMALL);
+        uiText(box.x + pad + keyW + gap, y, rows[i][1], descColor, UI_SMALL);
+    }
+    uiEnd();
+}
+
 
 // Zeichnet alle Dreiecke der Liste mit ihrer eigenen Farbe.
 static void drawTriangles(const std::vector<Triangle>& triangles) {
     glBegin(GL_TRIANGLES);
-    for (const Triangle& t : triangles) {
-        glColor3f(t.color.x, t.color.y, t.color.z);
+    for (int i = 0; i < static_cast<int>(triangles.size()); ++i) {
+        const Triangle& t = triangles[i];
+        if (i == g_hitTriangle) glColor3f(1.0f, 1.0f, 0.0f); // vom Strahl getroffen: Gelb
+        else                    glColor3f(t.color.x, t.color.y, t.color.z);
         triangle(t.a, t.b, t.c);
     }
     glEnd();
@@ -555,6 +670,8 @@ static void render(float time) {
     if (g_showWireframe) drawKdWireframe(*g_kdRoot);
     drawCrosshair();
     drawToolbar();
+    drawRayInfo();
+    drawControlsHelp();
 
     SwapBuffers(g_hdc);
 
@@ -611,6 +728,7 @@ int main() {
                 "  Shift        schneller\n"
                 "  Pfeiltasten  umsehen\n"
                 "  Mausrad      zoomen\n"
+                "  Enter        Strahl schiessen\n"
                 "  Esc          Maus freigeben / beenden\n");
 
     if (!createWindowAndGL()) {
@@ -658,6 +776,21 @@ int main() {
         if (g_rebuildTree) { // Parameter wurden ueber einen Button geaendert
             g_rebuildTree = false;
             rebuildKdTree();
+            g_lastRay.stale = g_lastRay.shot; // angezeigte Strahl-Zahlen stammen vom alten Baum
+        }
+
+        if (g_castRay) { // Enter wurde gedrueckt
+            g_castRay = false;
+            Ray   ray(g_cam.pos, g_cam.lookDir()); // neuer Strahl -> Zaehler starten bei 0
+            float t;
+            g_hitTriangle = ray.raycastKdTree(*g_kdRoot, g_triangles, t);
+            g_lastRay = {true, false, t, ray.stats_nodesVisited, ray.stats_trianglesTested}; // fuer die Anzeige
+
+            if (g_hitTriangle < 0) std::printf("Strahl: kein Treffer");
+            else                   std::printf("Strahl: Dreieck %d, Abstand %.2f", g_hitTriangle, t);
+            std::printf(" | %d Knoten besucht, %d von %zu Dreiecken getestet\n",
+                        ray.stats_nodesVisited, ray.stats_trianglesTested, g_triangles.size());
+            std::fflush(stdout);
         }
 
         updateCamera(dt);

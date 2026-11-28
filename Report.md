@@ -30,15 +30,16 @@ Anforderungen:
 
 | Datei | Inhalt |
 |---|---|
-| `src/main.cpp` | Fenster, OpenGL-Setup, Kamera, Eingabe, Zeichnen der Szene, Leiste oben mit Buttons, Drahtgitter der k-d Zellen, Hauptschleife |
-| `src/Geometry.h` | `Vec3` und Vektor-Rechenfunktionen (`+`, `-`, `*`, `cross`, `normalize`), `Triangle` (drei Eckpunkte + Farbe), `AABB` (Kasten: kleinste und größte Ecke) |
+| `src/main.cpp` | Fenster, OpenGL-Setup, Kamera, Eingabe, Zeichnen der Szene, Leiste oben mit Buttons, Drahtgitter der k-d Zellen, Strahl per Enter mit Hervorhebung und Anzeige unten links, Hauptschleife |
+| `Ray.h/.cpp` (Hauptordner) | Klasse `Ray` (Ursprung, Richtung, Zähler): `intersectTriangle` (Möller-Trumbore), `intersectBox` (Slab-Test), `traverse` (rekursiv durch den k-d Tree), `raycastKdTree` (Einstieg) |
+| `src/Geometry.h` | `Vec3` und Vektor-Rechenfunktionen (`+`, `-`, `*`, `cross`, `dot`, `normalize`), `Triangle` (drei Eckpunkte + Farbe), `AABB` (Kasten: kleinste und größte Ecke) |
 | `src/Ui.h/.cpp` | einfache Bedienelemente über der Szene: Text (Windows-Schrift über `wglUseFontBitmaps`), Rechtecke, Buttons |
 | `src/KdTree.h/.cpp` | `KdNode`: Knoten des k-d Trees (Kasten, Achse, Teilungswert, Kinder, Dreiecks-Nummern im Blatt); `computeBox`: Kasten um eine Menge von Dreiecken |
 | `src/Scene.h/.cpp` | Bausteine für die Dreiecksliste: `addBox` (Quader, 12 Dreiecke), `addPyramid` (4 Dreiecke), `addSphere` (Kugel aus vielen kleinen Dreiecken), `addGround` (Boden, 2 Dreiecke pro Kachel) |
 
 `Vec3` stand ursprünglich in `main.cpp`. Wir haben es in einen eigenen Header verschoben, damit auch Szene, k-d Tree und Ray Casting es benutzen können. Die Funktionen sind dort `inline` statt `static`, damit sie in mehreren Übersetzungseinheiten verwendet werden dürfen.
 
-**TODO:** Tabelle ergänzen, sobald Ray Casting dazukommt.
+`Ray.h` und `Ray.cpp` liegen im Hauptordner, die übrigen Quellen in `src/`; `main.cpp` bindet den Header deshalb mit `#include "../Ray.h"` ein.
 
 ## 4. Szene und Kamera
 
@@ -59,6 +60,7 @@ Kamera (Ego-Perspektive):
 | Shift | schneller |
 | Pfeiltasten | umsehen ohne Maus |
 | Mausrad | zoomen |
+| Enter | Strahl in Blickrichtung schießen, getroffenes Dreieck wird gelb (siehe Abschnitt 7) |
 | Esc | Maus freigeben / beenden |
 | Buttons in der Leiste oben | k-d Tree Parameter ändern (siehe Abschnitt 5) |
 | Button „Drahtgitter“ in der Leiste | Zellen des k-d Trees ein- und ausblenden (siehe Abschnitt 6) |
@@ -330,21 +332,128 @@ Drei kleine Funktionen in `main.cpp`, direkt unter `drawTriangles`:
 
 ## 7. Ray Casting
 
-**TODO**, geplante Punkte:
+Mit **Enter** wird ein Strahl von der Kamera in Blickrichtung (durch das Fadenkreuz) geschossen. Der k-d Tree liefert das erste getroffene Dreieck, das danach gelb gezeichnet wird.
 
-- Strahl: Ursprung = Kameraposition, Richtung = Blickrichtung
-- Strahl gegen Box (Slab-Test) und Strahl gegen Dreieck (Möller-Trumbore)
-- Traversierung: nahes Kind zuerst, fernes nur wenn nötig, nicht getroffene Zellen überspringen
-- Treffer im Blatt nur gültig, wenn er innerhalb des Strahlabschnitts der Zelle liegt (wegen doppelt gespeicherter Dreiecke)
-- Hervorhebung des getroffenen Dreiecks
+### Der Strahl und der Parameter t
+
+Der Strahl steht in der Klasse `Ray` (`Ray.h` / `Ray.cpp`): Ursprung `_origin` = Kameraposition, Richtung `_dir` = Blickrichtung `g_cam.lookDir()`. Jeder Punkt auf dem Strahl ist
+
+```
+P(t) = origin + t · dir
+```
+
+`dir` gibt nur die Richtung an, `t` wie weit man ihr folgt. Weil `lookDir()` nur aus `sin`/`cos` gebaut ist, hat `dir` die Länge 1, und `t` ist genau der Abstand von der Kamera. Alle Teile des Ray Castings (Kasten-Test, Teilungsebenen, Dreieckstest) rechnen in diesem t; deshalb lassen sich ihre Ergebnisse direkt vergleichen. Der erste Treffer ist der mit dem **kleinsten positiven t**.
+
+Ablauf beim Drücken von Enter:
+
+```
+Enter → raycastKdTree
+          ├─ intersectBox(Kasten der Wurzel)   → Stück [t_enter, t_exit] in der Szene
+          └─ traverse(Wurzel, t_enter, t_exit)  → rekursiv, von vorne nach hinten
+                └─ im Blatt: intersectTriangle für jedes Dreieck des Blatts
+      → kleinstes t = erstes Dreieck → gelb zeichnen
+```
+
+### Strahl gegen Dreieck: Möller-Trumbore (`intersectTriangle`)
+
+Der Treffpunkt lässt sich auf zwei Arten beschreiben: als Punkt auf dem Strahl, `origin + t · dir`, und als Punkt im Dreieck, `a + u · kante1 + v · kante2` mit `kante1 = b − a`, `kante2 = c − a`. Er liegt im Dreieck, wenn `u ≥ 0`, `v ≥ 0` und `u + v ≤ 1`. Gleichsetzen ergibt mit `s = origin − a`:
+
+```
+s = u · kante1 + v · kante2 − t · dir
+```
+
+Das sind 3 Gleichungen (x, y, z) mit den 3 Unbekannten u, v, t. Möller-Trumbore löst sie mit der Cramerschen Regel. Die dabei auftretenden Determinanten sind Volumen schiefer Kästen aus drei Pfeilen (Skalarprodukt mit einem Kreuzprodukt):
+
+- `p = cross(dir, kante2)` steht senkrecht auf `dir` und `kante2`, seine Länge ist die Fläche des Parallelogramms aus beiden.
+- `det = dot(kante1, p)` = Fläche × Höhe von `kante1` = Volumen des Kastens aus `kante1`, `dir`, `kante2`.
+- Ein Volumen ist 0 für alles, was in der Ebene der beiden anderen Pfeile liegt. Damit blendet es zwei Richtungen aus: `u = dot(s, p) / det` misst nur den Anteil von `kante1` in `s`, die Anteile von `kante2` und `dir` fallen heraus. Für `v` und `t` geht man genauso vor, mit `q = cross(s, kante1)`: `v = dot(dir, q) / det`, `t = dot(kante2, q) / det`.
+- `p` und `q` werden je zweimal verwendet, das macht das Verfahren schnell (2 Kreuz- und 4 Skalarprodukte).
+
+Abbrüche, in dieser Reihenfolge:
+
+| Prüfung | Bedeutung |
+|---|---|
+| `fabs(det) < 1e-8` | Kasten (fast) platt → Strahl parallel zum Dreieck, kein Treffer; außerdem würde danach durch `det` geteilt |
+| `u < 0` oder `u > 1` | Treffpunkt außerhalb des Dreiecks |
+| `v < 0` oder `u + v > 1` | Treffpunkt außerhalb des Dreiecks |
+| `t > 1e-6` | nur Treffer vor der Kamera zählen |
+
+**Warum `< 1e-8` statt `== 0`:** Durch Rundung ist `det` bei einem parallelen Strahl fast nie exakt 0, und ein winziges `det` ergibt beim Teilen riesige, ungenaue Werte bzw. `inf`/`NaN`. Die Schwelle muss aber deutlich kleiner sein als das `det` der kleinsten Dreiecke (Kugel, Kantenlänge ca. 0.13, am Pol noch schmaler), sonst würden echte Treffer verworfen.
+
+Durch `fabs(det)` zählen Vorder- und Rückseite eines Dreiecks; das Vorzeichen von `det` gibt an, von welcher Seite der Strahl kommt. Das Ergebnis kommt doppelt zurück: Rückgabewert `true`/`false` (getroffen?) und `t` über eine Referenz (wie weit?); `t` ist nur bei `true` gültig.
+
+### Strahl gegen Kasten: Slab-Test (`intersectBox`)
+
+Ein achsenparalleler Kasten ist der Bereich, in dem der Strahl gleichzeitig in drei „Streifen“ liegt: zwischen `min.x` und `max.x`, zwischen `min.y` und `max.y` und zwischen `min.z` und `max.z`. Die Schleife geht die drei Achsen durch und berechnet pro Achse, wann der Strahl die beiden Wände des Streifens erreicht:
+
+```
+t1 = (box_begin − origin_achse) / d       t2 = (box_ende − origin_achse) / d
+```
+
+- Läuft der Strahl auf dieser Achse rückwärts (`d < 0`), erreicht er `box_ende` zuerst → `t1` und `t2` tauschen, damit `t1` immer der Eintritt und `t2` der Austritt ist.
+- `t_enter = max(t_enter, t1)`: im Kasten ist man erst, wenn man in **jeden** Streifen hineingekommen ist (spätester Eintritt).
+- `t_exit = min(t_exit, t2)`: draußen ist man, sobald man **einen** Streifen verlässt (frühester Austritt).
+- `t_enter > t_exit`: es gibt keine Zeit, in der der Strahl in allen Streifen gleichzeitig ist → Kasten verfehlt.
+- `d == 0`: der Strahl bewegt sich auf dieser Achse nicht. Liegt der Ursprung außerhalb des Streifens, trifft er den Kasten nie, sonst ist diese Achse immer erfüllt.
+- `t_enter` startet bei 0, `t_exit` bei unendlich: steht die Kamera im Kasten (bei uns der Normalfall), beginnt das Stück bei der Kamera.
+
+Beispiel Startposition (Kamera (0, 1.7, 12), Blick (0, 0, −1), Szene von (−120, 0, −120) bis (120, ca. 16, 120)): x und y parallel und innerhalb, z ergibt [−108, 132] → Stück [0, 132], der Strahl verlässt die Szene an der hinteren Wand.
+
+### Traversierung (`traverse`)
+
+`traverse` bekommt einen Knoten und das Stück Strahl [tMin, tMax], das in diesem Knoten liegt, und gibt das nächste getroffene Dreieck in diesem Stück zurück (−1 = keins).
+
+**Blatt:** alle Dreiecke des Blatts testen, das kleinste t gewinnt. Ein Treffer zählt nur, wenn `tMin ≤ t ≤ tMax`. Grund: Ein Dreieck, das über einer Teilungsebene liegt, ist in mehreren Blättern gespeichert. Würde ein Treffer akzeptiert, der in Wirklichkeit hinter dieser Zelle liegt, hört die Suche zu früh auf und ein näheres Dreieck in einer anderen Zelle wird übersehen. Die Toleranz `EPSYLON = 1e-4` fängt Rundungsfehler bei Treffern genau auf einer Zellgrenze ab (z. B. Boden bei y = 0, wo t als 11.99999 statt 12 herauskommen kann).
+
+**Innerer Knoten:** Das nahe Kind ist das auf der Seite der Teilungsebene, auf der der Strahl startet (`origin_achse < split`; liegt der Ursprung genau auf der Ebene, entscheidet die Richtung). Dann wird berechnet, wann der Strahl die Teilungsebene kreuzt, `tSplit = (split − origin_achse) / d`, und es gibt vier Fälle:
+
+| Fall | Bedingung | was passiert | ohne diesen Fall … |
+|---|---|---|---|
+| a | `d == 0` | parallel zur Ebene, nur nah | bei Ursprung genau auf der Ebene: `0 / 0 = NaN`, alle Vergleiche falsch, im Blatt wird nichts gefunden |
+| b | `tSplit > tMax` oder `tSplit <= 0` | Ebene erst nach dem Stück bzw. hinter der Kamera, nur nah | Stück des nahen Kinds zu lang (Treffer aus fremden Zellen) bzw. bei `tSplit <= 0` würde Fall c greifen und nur die Seite **hinter** der Kamera durchsucht |
+| c | `tSplit < tMin` | Ebene schon vor dem Stück gekreuzt, nur fern | Stück des fernen Kinds beginnt außerhalb des Knotens, nahes Kind mit rückwärts laufendem Stück |
+| d | sonst | erst nah mit [tMin, tSplit], nur ohne Treffer dann fern mit [tSplit, tMax] | (Normalfall) |
+
+Fall b muss vor Fall c geprüft werden. In Fall d liegt der eigentliche Gewinn des Baums: Alles im fernen Kind hat ein größeres t als alles im nahen, ein Treffer vorne ist also garantiert der nächste, und das ferne Kind wird gar nicht mehr besucht. Jeder Aufruf geht eine Ebene tiefer, die Rekursion endet in den Blättern.
+
+### Einstieg (`raycastKdTree`)
+
+`raycastKdTree` setzt `tHit` auf unendlich (traverse setzt es nur bei einem Treffer), testet den Strahl gegen den Kasten der Wurzel und startet `traverse` mit dem Stück [t_enter, t_exit]. Verfehlt der Strahl die ganze Szene (z. B. schräg in den Himmel), ist er sofort fertig. Mit [0, ∞] statt [t_enter, t_exit] wäre schon das Stück der Wurzel zu lang (wie Fall b).
+
+### Einbindung in `main.cpp`
+
+- **Enter** setzt in `WM_KEYDOWN` nur den Merker `g_castRay`. Bit 30 von `lParam` gibt an, ob die Taste vorher schon gedrückt war; damit wird bei gedrückter Taste (automatische Tastenwiederholung) nur einmal geschossen.
+- **Hauptschleife:** wie bei `g_rebuildTree` wird dort geschossen, nach einem eventuellen Neuaufbau des Baums, also immer mit dem aktuellen Baum und der aktuellen Kamera. Pro Enter wird ein neues `Ray`-Objekt angelegt, damit starten seine Zähler bei 0.
+- **Ergebnis:** `g_hitTriangle` = Nummer des getroffenen Dreiecks in der Dreiecksliste (−1 = kein Treffer). Die Nummer bleibt auch nach einem Neuaufbau des Baums gültig, weil sie sich auf die Liste bezieht, nicht auf den Baum.
+- **Hervorhebung:** `drawTriangles` läuft mit einer Zählschleife über die Liste und zeichnet das Dreieck mit der Nummer `g_hitTriangle` gelb (1, 1, 0). Es bleibt gelb bis zum nächsten Enter; ein Schuss in den Himmel hebt die Hervorhebung auf.
+- **Konsole:** pro Schuss eine Zeile mit Dreieck, Abstand, besuchten Knoten und getesteten Dreiecken.
+
+### Zähler und Anzeige in der Szene
+
+`Ray` zählt in `traverse` mit: `stats_nodesVisited` (jeder Aufruf von `traverse` = ein besuchter Knoten, ganz oben in der Funktion) und `stats_trianglesTested` (jeder Aufruf von `intersectTriangle` im Blatt, vor dem Test, damit auch Tests ohne Treffer zählen).
+
+Unten links in der Szene zeigt `drawRayInfo` das Ergebnis des letzten Strahls in einer Box im Stil der Leiste (gemerkt in `g_lastRay`):
+
+```
+Strahl: Dreieck 9879, Abstand 11.40
+43 Knoten besucht  |  57 von 10288 Dreiecken getestet (0.6 %)
+```
+
+Vor dem ersten Schuss steht dort „Strahl: Enter druecken“, bei einem Fehlschuss „Strahl: kein Treffer“. Wurde der Baum seit dem letzten Schuss über die Buttons neu gebaut, erscheint zusätzlich ein grauer Hinweis, dass die Zahlen noch vom alten Baum stammen.
+
+**TODO:** im Fenster prüfen (Hervorhebung, Anzeige unten links) und Screenshot einfügen.
 
 ## 8. Korrektheit
+
+**Erste Prüfung (ein Strahl).** Von der Startposition (0, 1.7, 12) geradeaus (0, 0, −1) wurde Dreieck 9879 bei t = 11.40 getroffen. Das passt zur Rechnung von Hand: Der Strahl auf Höhe 1.7 trifft die Kugel (Mitte (0, 2.5, 0), Radius 1) dort, wo z² + (1.7 − 2.5)² = 1, also bei z = 0.6 → t = 12 − 0.6 = 11.4. Die Kugel-Dreiecke sind die letzten 2208 der Liste (Nummern 8080 bis 10287), Dreieck 9879 gehört also wirklich zur Kugel. Dieser Strahl liegt außerdem genau in der Ebene x = 0, an der die Wurzel geteilt wird; damit ist auch der Sonderfall „Ursprung genau auf der Teilungsebene“ durchlaufen.
 
 **TODO:** Vergleich mit Brute Force über alle Dreiecke (viele zufällige Strahlen, gleiches Ergebnis?).
 
 ## 9. Performance und Beobachtungen
 
-**TODO:** Bauzeit, besuchte Knoten und getestete Dreiecke pro Strahl im Vergleich zu Brute Force, Einfluss der Blattgröße / Tiefe.
+**Erste Messung (ein Strahl, Standardwerte 5 / 20).** Der Strahl von der Startposition auf die Kugel besuchte 43 Knoten und testete 57 von 10288 Dreiecken (0.6 %). Ohne Baum (Brute Force) wären es immer alle 10288 Tests.
+
+**TODO:** Bauzeit, besuchte Knoten und getestete Dreiecke pro Strahl für viele Strahlen im Vergleich zu Brute Force, Einfluss der Blattgröße / Tiefe.
 
 ## 10. Build
 

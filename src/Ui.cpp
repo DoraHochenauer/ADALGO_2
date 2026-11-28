@@ -9,38 +9,48 @@
 static constexpr int FIRST_CHAR = 32;
 static constexpr int CHAR_COUNT = 95;
 
-static HDC    s_hdc       = nullptr;
-static GLuint s_fontBase  = 0;
-static float  s_ascent    = 0.0f; // Abstand obere Kante -> Grundlinie der Schrift
-static float  s_lineHeight = 0.0f;
+// Eine Schrift: Windows-Schrift (zum Messen der Textbreite) + ihre Display-Listen (zum Zeichnen).
+struct Font {
+    HFONT  handle     = nullptr;
+    GLuint base       = 0;
+    float  ascent     = 0.0f; // Abstand obere Kante -> Grundlinie der Schrift
+    float  lineHeight = 0.0f;
+};
 
-bool uiInit(HDC hdc) {
-    s_hdc = hdc;
+static HDC  s_hdc = nullptr;
+static Font s_fonts[2]; // Index = UiFont (UI_NORMAL, UI_SMALL)
 
-    // Windows-Schrift "Segoe UI", 16 Pixel hoch
-    HFONT font = CreateFontA(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET,
-                             OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                             DEFAULT_PITCH | FF_SWISS, "Segoe UI");
-    if (!font) return false;
-    SelectObject(hdc, font); // bleibt ausgewaehlt, damit uiTextWidth messen kann
+// Legt eine "Segoe UI"-Schrift mit der angegebenen Hoehe in Pixeln an.
+static bool createFont(Font& f, int pixelHeight) {
+    f.handle = CreateFontA(-pixelHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET,
+                           OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                           DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+    if (!f.handle) return false;
+    SelectObject(s_hdc, f.handle); // wglUseFontBitmaps und GetTextMetrics nehmen die ausgewaehlte Schrift
 
-    s_fontBase = glGenLists(CHAR_COUNT);
-    if (!wglUseFontBitmapsA(hdc, FIRST_CHAR, CHAR_COUNT, s_fontBase)) return false;
+    f.base = glGenLists(CHAR_COUNT);
+    if (!wglUseFontBitmapsA(s_hdc, FIRST_CHAR, CHAR_COUNT, f.base)) return false;
 
     TEXTMETRICA tm;
-    GetTextMetricsA(hdc, &tm);
-    s_ascent     = static_cast<float>(tm.tmAscent);
-    s_lineHeight = static_cast<float>(tm.tmHeight);
+    GetTextMetricsA(s_hdc, &tm);
+    f.ascent     = static_cast<float>(tm.tmAscent);
+    f.lineHeight = static_cast<float>(tm.tmHeight);
     return true;
 }
 
-float uiTextWidth(const char* text) {
+bool uiInit(HDC hdc) {
+    s_hdc = hdc;
+    return createFont(s_fonts[UI_NORMAL], 16) && createFont(s_fonts[UI_SMALL], 13);
+}
+
+float uiTextWidth(const char* text, UiFont font) {
+    SelectObject(s_hdc, s_fonts[font].handle); // mit der richtigen Schrift messen
     SIZE size;
     GetTextExtentPoint32A(s_hdc, text, static_cast<int>(std::strlen(text)), &size);
     return static_cast<float>(size.cx);
 }
 
-float uiTextHeight() { return s_lineHeight; }
+float uiTextHeight(UiFont font) { return s_fonts[font].lineHeight; }
 
 void uiBegin(int windowWidth, int windowHeight) {
     glPushAttrib(GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT | GL_LIST_BIT);
@@ -89,10 +99,11 @@ void uiOutlineRect(const UiRect& r, Vec3 color) {
     glEnd();
 }
 
-void uiText(float x, float y, const char* text, Vec3 color) {
+void uiText(float x, float y, const char* text, Vec3 color, UiFont font) {
+    const Font& f = s_fonts[font];
     glColor3f(color.x, color.y, color.z); // Farbe muss VOR glRasterPos gesetzt werden
-    glRasterPos2f(x, y + s_ascent);       // Rasterposition = Grundlinie der Schrift
-    glListBase(s_fontBase - FIRST_CHAR);  // Zeichen-Code -> passende Display-Liste
+    glRasterPos2f(x, y + f.ascent);       // Rasterposition = Grundlinie der Schrift
+    glListBase(f.base - FIRST_CHAR);      // Zeichen-Code -> passende Display-Liste
     glCallLists(static_cast<GLsizei>(std::strlen(text)), GL_UNSIGNED_BYTE, text);
 }
 
@@ -106,6 +117,6 @@ void uiButton(const UiRect& r, const char* label, bool hover) {
 
     // Beschriftung mittig
     const float tx = r.x + (r.w - uiTextWidth(label)) * 0.5f;
-    const float ty = r.y + (r.h - s_lineHeight) * 0.5f;
+    const float ty = r.y + (r.h - s_fonts[UI_NORMAL].lineHeight) * 0.5f;
     uiText(tx, ty, label, textCol);
 }
