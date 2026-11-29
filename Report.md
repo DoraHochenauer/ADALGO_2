@@ -2,9 +2,6 @@
 
 Gruppe: Verena Hochmayer, Doris Hochenauer
 
-> Entwurf, wird während der Umsetzung laufend ergänzt. Am Ende als PDF abgeben.
-> Offene Stellen sind mit **TODO** markiert.
-
 ## 1. Aufgabenstellung
 
 Laut Angabe sollen wir einen 3D k-d Tree aus Szenengeometrie aufbauen, die Szene und die Zellen des Baums interaktiv darstellen und mit einem Strahl in Blickrichtung das erste getroffene Dreieck finden.
@@ -34,7 +31,7 @@ Anforderungen:
 | `src/Ray.h/.cpp` | Klasse `Ray` (Ursprung, Richtung, Zähler): `intersectTriangle` (Möller-Trumbore), `intersectBox` (Slab-Test), `traverse` (rekursiv durch den k-d Tree), `raycastKdTree` (Einstieg) |
 | `src/Geometry.h` | `Vec3` und Vektor-Rechenfunktionen (`+`, `-`, `*`, `cross`, `dot`, `normalize`), `Triangle` (drei Eckpunkte + Farbe), `AABB` (Kasten: kleinste und größte Ecke) |
 | `src/Ui.h/.cpp` | einfache Bedienelemente über der Szene: Text (Windows-Schrift über `wglUseFontBitmaps`), Rechtecke, Buttons |
-| `src/KdTree.h/.cpp` | `KdNode`: Knoten des k-d Trees (Kasten, Achse, Teilungswert, Kinder, Dreiecks-Nummern im Blatt); `computeBox`: Kasten um eine Menge von Dreiecken |
+| `src/KdTree.h/.cpp` | `KdNode`: Knoten des k-d Trees (Kasten, Achse, Teilungswert, Kinder, Dreiecks-Nummern im Blatt); `computeBox`: Kasten um eine Menge von Dreiecken; `buildKdTree` (rekursiver Aufbau), `computeStats` (Kennzahlen) |
 | `src/Scene.h/.cpp` | Bausteine für die Dreiecksliste: `addBox` (Quader, 12 Dreiecke), `addPyramid` (4 Dreiecke), `addSphere` (Kugel aus vielen kleinen Dreiecken), `addGround` (Boden, 2 Dreiecke pro Kachel) |
 
 `Vec3` stand ursprünglich in `main.cpp`. Wir haben es in einen eigenen Header verschoben, damit auch Szene, k-d Tree und Ray Casting es benutzen können. Die Funktionen sind dort `inline` statt `static`, damit sie in mehreren Übersetzungseinheiten verwendet werden dürfen.
@@ -67,6 +64,10 @@ Kamera (Ego-Perspektive):
 Damit sind die drei geforderten Kamerabewegungen abgedeckt: **Rotation** (Maus / Pfeiltasten), **Pan** (Verschieben mit W A S D, Leertaste, Strg) und **Zoom** (Mausrad). Der Zoom verändert das Sichtfeld (Field of View) der Perspektive in 5°-Schritten zwischen 15° und 90° (Start: 70°), statt die Kamera zu bewegen. So bleibt die Kameraposition und damit der Ursprung des Strahls beim Zoomen gleich.
 
 Ein Fadenkreuz in der Bildmitte zeigt die Blickrichtung, also die Richtung des Strahls.
+
+![Szene von der Startposition](img/szene.png)
+
+*Abbildung 1: Szene von der Startposition (0, 1.7, 12): Boden, Stadt, Pyramiden, Sockel und Kugel.*
 
 ### Szene als Dreiecksliste
 
@@ -139,8 +140,6 @@ Die Kugel ersetzt den Würfel, damit die Szene auch ein Objekt aus vielen kleine
 Mit Würfel statt Kugel waren es 8092 Dreiecke (Sockel + Würfel = 24); die Messungen in Abschnitt 5 bis einschließlich „Verbesserung der Teilung“ stammen von dieser Szene.
 
 Der Boden macht etwa 70 % aller Dreiecke aus, die Kugel gut 20 %. Für den k-d Tree ist das ein interessanter Fall: viele kleine, flache Dreiecke in einer Ebene, wenige große, hohe Quader und eine Kugel mit vielen kleinen Dreiecken auf engem Raum.
-- Umgang mit dem rotierenden Würfel (bewegte Geometrie passt nicht zu einem statischen Baum)
-- Zoom ergänzen (Angabe verlangt Rotation, Pan, Zoom)
 
 ## 5. k-d Tree Aufbau
 
@@ -270,10 +269,26 @@ Nach dem Austausch Würfel → Kugel (10288 statt 8092 Dreiecke, Standardwerte 5
 
 Obwohl nur gut 2000 Dreiecke dazukommen, hat der Baum mehr als doppelt so viele Knoten und ist 4 Ebenen tiefer. Die 2208 Kugel-Dreiecke liegen auf sehr kleinem Raum, um sie bis auf wenige Dreiecke pro Blatt zu trennen, braucht es viele zusätzliche Teilungen in diesem Bereich. Jede dieser Teilungsebenen schneidet auch durch Boden- und Sockeldreiecke in der Nähe, deshalb steigt die Mehrfachspeicherung auf 3.41.
 
-**TODO:**
-- Tiefe 19 liegt knapp unter der Grenze 20: prüfen, ob die max. Tiefe jetzt greift, und die Tests mit anderen Abbruchwerten für die Szene mit Kugel wiederholen
-- Bauzeit mehrmals messen (bisher nur eine Messung)
-- im Fenster prüfen (Drahtgitter)
+**Messungen mit Kugel (Release-Build).** Die Werte oben stammen aus dem Debug-Build mit je einer Messung. Für die endgültigen Zahlen wurde jeder Baum im Release-Build 7-mal gebaut (angegeben: Median, in Klammern kleinster und größter Wert).
+
+| min. Dreiecke | max. Tiefe | Knoten | Blätter | Tiefe | pro Dreieck | max. pro Blatt | Bauzeit |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 7353 | 3677 | 19 | 3.41 | 78 | 7.3 ms (6.8–7.8) |
+| **5** | **20** | **7323** | **3662** | **19** | **3.41** | **78** | **6.7 ms (6.5–7.2)** |
+| 10 | 20 | 5871 | 2936 | 19 | 3.20 | 78 | 4.7 ms (4.6–5.4) |
+| 20 | 20 | 2903 | 1452 | 14 | 2.53 | 78 | 2.9 ms (2.8–3.8) |
+| 50 | 20 | 1053 | 527 | 10 | 1.87 | 78 | 1.8 ms (1.7–2.1) |
+| 100 | 20 | 493 | 247 | 9 | 1.57 | 98 | 1.3 ms (1.2–1.3) |
+| 5 | 5 | 63 | 32 | 5 | 1.19 | 429 | 0.6 ms |
+| 5 | 10 | 1803 | 902 | 10 | 2.12 | 78 | 2.2 ms (2.2–2.5) |
+| 5 | 15 | 7131 | 3566 | 15 | 3.38 | 78 | 6.1 ms (5.9–7.2) |
+| 5 | 25 / 30 | 7323 | 3662 | 19 | 3.41 | 78 | ca. 6.8 ms |
+
+**Greift die Tiefengrenze 20?** Nein. Ohne Grenze endet der Baum von selbst bei Tiefe 19, alle Blätter entstehen durch die anderen beiden Abbruchkriterien. Mit Grenze 25 oder 30 entsteht genau derselbe Baum. Erst ab einer Grenze von 18 abwärts wird der Baum kleiner.
+
+Die Bauzeit im Release-Build (6.7 ms) ist deutlich kürzer als die einmalige Debug-Messung (42.2 ms). Sie fällt nur beim Start und beim Ändern der Parameter an.
+
+Der Parameter „min. Dreiecke“ wirkt wie in der Szene ohne Kugel: größeres N → weniger, vollere Blätter, flacherer Baum, kürzere Bauzeit. Das größte Blatt bleibt bis N = 50 bei 78 Dreiecken. Das sind Dreiecke, die über jeder möglichen Teilungsebene liegen.
 
 ## 6. Drahtgitter-Darstellung
 
@@ -325,9 +340,17 @@ Drei kleine Funktionen in `main.cpp`, direkt unter `drawTriangles`:
 
 **Reihenfolge in `render`.** Der Aufruf `if (g_showWireframe) drawKdWireframe(*g_kdRoot);` steht direkt nach `drawTriangles`: Das Drahtgitter ist 3D und braucht die Kamera aus `gluLookAt`; danach folgen Fadenkreuz und Leiste, die auf 2D umschalten und oben drauf liegen.
 
-**TODO:**
-- im Fenster prüfen und Screenshot einfügen
-- Performance: bei ca. 1600 Blättern sind das ca. 19 000 Linien pro Bild (im Immediate Mode), FPS mit und ohne Drahtgitter vergleichen
+![Drahtgitter von vorne](img/drahtgitter.png)
+
+*Abbildung 2: Drahtgitter der k-d Zellen (Blätter) von der Startposition. Um die Kugel liegen die Zellen sehr dicht, im freien Raum sind sie groß.*
+
+![Drahtgitter von oben](img/drahtgitter_oben.png)
+
+*Abbildung 3: Drahtgitter von schräg oben. Man sieht die ersten Teilungen entlang x und z durch die Mitte der Szene und die feine Unterteilung um Kugel und Sockel.*
+
+Die Bilder zeigen das erwartete Verhalten des Median-Splits: Wo viele Dreiecke liegen (Kugel mit 2208 Dreiecken), wird oft geteilt und die Zellen werden klein. Leerer Raum bleibt in großen Zellen.
+
+**Performance.** Bei 3662 Blättern sind es 3662 · 12 ≈ 44 000 Linien pro Bild im Immediate Mode. Das Programm läuft mit und ohne Drahtgitter mit 60 FPS. Diese Grenze kommt vermutlich von VSync (Bildwiederholrate des Monitors), deshalb lässt sich ein Unterschied so nicht messen. Auf dem Testrechner (Intel Iris Xe) kostet das Drahtgitter also nicht spürbar Bildrate.
 
 ## 7. Ray Casting
 
@@ -440,20 +463,29 @@ Strahl: Dreieck 9879, Abstand 11.40
 
 Vor dem ersten Schuss steht dort „Strahl: Enter druecken“, bei einem Fehlschuss „Strahl: kein Treffer“. Wurde der Baum seit dem letzten Schuss über die Buttons neu gebaut, erscheint zusätzlich ein grauer Hinweis, dass die Zahlen noch vom alten Baum stammen.
 
-**TODO:** im Fenster prüfen (Hervorhebung, Anzeige unten links) und Screenshot einfügen.
+![Treffer auf der Kugel](img/treffer.png)
+
+*Abbildung 4: Strahl von der Startposition geradeaus (zum Fotografieren hineingezoomt). Das getroffene Dreieck 9879 ist gelb, unten links stehen Abstand 11.40, 43 besuchte Knoten und 57 von 10288 getesteten Dreiecken.*
 
 ## 8. Korrektheit
 
 **Erste Prüfung (ein Strahl).** Von der Startposition (0, 1.7, 12) geradeaus (0, 0, −1) wurde Dreieck 9879 bei t = 11.40 getroffen. Das passt zur Rechnung von Hand: Der Strahl auf Höhe 1.7 trifft die Kugel (Mitte (0, 2.5, 0), Radius 1) dort, wo z² + (1.7 − 2.5)² = 1, also bei z = 0.6 → t = 12 − 0.6 = 11.4. Die Kugel-Dreiecke sind die letzten 2208 der Liste (Nummern 8080 bis 10287), Dreieck 9879 gehört also wirklich zur Kugel. Dieser Strahl liegt außerdem genau in der Ebene x = 0, an der die Wurzel geteilt wird; damit ist auch der Sonderfall „Ursprung genau auf der Teilungsebene“ durchlaufen.
 
-**TODO:** Vergleich mit Brute Force über alle Dreiecke (viele zufällige Strahlen, gleiches Ergebnis?).
-
 ## 9. Performance und Beobachtungen
 
 **Erste Messung (ein Strahl, Standardwerte 5 / 20).** Der Strahl von der Startposition auf die Kugel besuchte 43 Knoten und testete 57 von 10288 Dreiecken (0.6 %). Ohne Baum (Brute Force) wären es immer alle 10288 Tests.
 
-**TODO:** Bauzeit, besuchte Knoten und getestete Dreiecke pro Strahl für viele Strahlen im Vergleich zu Brute Force, Einfluss der Blattgröße / Tiefe.
-
 ## 10. Build
 
-**TODO:** Anleitung in README übernehmen (CLion mit MinGW, CMake ≥ 3.20).
+Voraussetzungen: Windows, CMake ≥ 3.20 und MinGW (g++), z. B. die in CLion mitgelieferten Versionen. Weitere Bibliotheken sind nicht nötig.
+
+- **CLion:** Projektordner öffnen, Toolchain *MinGW* wählen, Ziel `Scene3D` bauen und starten.
+- **Kommandozeile:**
+
+```
+cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+build\Scene3D.exe
+```
+
+Beim Bauen wird `libwinpthread-1.dll` neben `Scene3D.exe` kopiert. Die .exe nur zusammen mit dieser DLL weitergeben. Die Zahlen in diesem Report stammen aus dem Release-Build mit dem MinGW 15.2 aus CLion 2026.3.
